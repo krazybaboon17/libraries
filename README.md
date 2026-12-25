@@ -26,4 +26,4 @@ print(median(times), deviation(times), percentile(times, 95))
 
 ## Make a library of your own
 
-Copy this repository with **Use this template**: a library is one file with the same name as the package, here `statistics.kurz`, with its tests inside. `kurz test statistics.kurz` runs them, and GitHub does the same after every push. Then add your library to the [list](https://github.com/kurz-lang/packages).
+Copy this repository with **Use this template**: a library is one file with the same name as the package, here `statistics.kurz`, with its tests inside. `kurz test statistics.kurz` runs them, and GitHub does the same after every push. Then add your library to the [list](https://github.com/kurz-lang/libraries).
