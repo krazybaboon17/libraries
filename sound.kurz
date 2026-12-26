@@ -1,0 +1,132 @@
+# Sound: plays files, tones, and samples that the program makes itself. Everything plays while the program goes on.
+
+use "sound.c":
+    kurz_sound_file(path: text, repeats: bool, volume: float): text
+    kurz_sound_tone(pitch: float, seconds: float, volume: float, shape: int): text
+    kurz_sound_samples(samples: [float], count: int, rate: int, channels: int): text
+    kurz_sound_last(): int
+    kurz_sound_stop(number: int)
+    kurz_sound_volume(number: int, volume: float)
+    kurz_sound_is_playing(number: int): bool
+    kurz_sound_waiting(): float
+    kurz_sound_is_busy(): bool
+    kurz_sound_test()
+    kurz_sound_heard(samples: [float], count: int): bool
+
+WAVES :: ["sine", "square", "triangle", "saw"]
+
+# What play_sound and play_tone give back
+model Sound:
+    number: int
+    stop() = kurz_sound_stop(number)
+    is_playing(): bool = kurz_sound_is_playing(number)
+    # 1 is as loud as the file, 0 is silent
+    set_volume(volume: float) = kurz_sound_volume(number, volume)
+
+# Plays a wav, mp3 or flac file: play_sound("theme.mp3", loop = true, volume = 0.5)
+play_sound(path: text, loop = false, volume: float = 1): Sound =
+    if not file_exists(path): fail("there is no sound file {path}")
+    problem := kurz_sound_file(path, loop, volume)
+    if problem != "": fail("cannot play {path}: {problem}")
+    Sound(kurz_sound_last())
+
+# Plays a tone, such as play_tone(440, 0.2). The pitch is in hertz; a wave is "sine", "square", "triangle" or "saw".
+play_tone(pitch: float, seconds: float, volume: float = 1, wave = "sine"): Sound =
+    if wave not in WAVES: fail("there is no wave \"{wave}\"; use {WAVES.join(", ")}")
+    if pitch <= 0 or seconds < 0: fail("a tone needs a pitch above 0 and a time that is not below 0")
+    problem := kurz_sound_tone(pitch, seconds, volume, WAVES.find(wave))
+    if problem != "": fail("cannot play a tone: {problem}")
+    Sound(kurz_sound_last())
+
+# Plays samples from -1 to 1, right after those that still wait: a program can give a little at a time.
+# With channels = 2, the samples are left, right, left, right.
+play_samples(samples: [float], rate = 44100, channels = 1) =
+    if rate < 1000 or rate > 384000 or channels not in [1, 2]: fail("samples need a rate from 1000 to 384000, and 1 or 2 channels")
+    problem := kurz_sound_samples(samples, samples.length, rate, channels)
+    if problem != "": fail("cannot play samples: {problem}")
+
+# How many seconds of samples still wait. An emulator adds more when this gets below 0.05.
+seconds_waiting(): float = kurz_sound_waiting()
+
+# Waits until everything has been heard, except for sounds that loop. The end of the program also ends its sounds.
+wait_for_sounds() =
+    while kurz_sound_is_busy(): wait(0.01)
+    wait(0.1)                                    # the speaker itself is a little behind
+
+# For tests: no speakers. heard(0.1) gives the samples of the next 0.1 seconds, 44100 for each second.
+test_sound() = kurz_sound_test()
+heard(seconds: float): [float] =
+    samples := (0..<round(seconds * 44100)).map(0.0)
+    if not kurz_sound_heard(samples, samples.length): fail("heard() is for tests: call test_sound() first")
+    samples
+
+loudest(samples: [float]) = samples.map(abs(it)).max()
+
+# How often the samples go from below 0 to above it
+ups(samples: [float]) = (1..<samples.length).count(samples[it - 1] <= 0 and samples[it] > 0)
+
+# A wav file with one channel of 16 bits
+wav_bytes(samples: [float], rate: int): [int] =
+    little(number, size) = (0..<size).map(number >> (it * 8) & 255)
+    data := samples.map(little(round(it * 32767) & 0xFFFF, 2)).flat()
+    "RIFF".bytes() + little(36 + data.length, 4) + "WAVEfmt ".bytes() + little(16, 4) + little(1, 2) + little(1, 2) + little(rate, 4) + little(rate * 2, 4) + little(2, 2) + little(16, 2) + "data".bytes() + little(data.length, 4) + data
+
+test "a tone has its pitch, its length and its volume":
+    test_sound()
+    tone := play_tone(441, 0.5, volume = 0.5)
+    samples := heard(0.4)
+    check(abs(ups(samples) - 176) <= 2)
+    check(abs(loudest(samples) - 0.25) < 0.01)
+    check(tone.is_playing())
+    ignored := heard(0.2)
+    check(not tone.is_playing())
+    check(loudest(heard(0.1)) == 0)
+
+test "sounds are mixed, and can be stopped":
+    test_sound()
+    a := play_tone(300, 5, wave = "square")
+    b := play_tone(500, 5)
+    check(loudest(heard(0.1)) > 0.9)
+    b.stop()
+    check(abs(loudest(heard(0.1)) - 0.5) < 0.02)
+    a.set_volume(0.1)
+    ignored := heard(0.1)
+    check(loudest(heard(0.1)) < 0.06)
+
+test "files play, also again and again":
+    test_sound()
+    make_folder("cache")
+    write_bytes("cache/test tone.wav", wav_bytes((0..<22050).map(sin(it * 2 * PI * 200 / 44100) * 0.8), 44100))
+    one := play_sound("cache/test tone.wav")
+    samples := heard(0.2)
+    check(abs(ups(samples) - 40) <= 1)
+    check(abs(loudest(samples) - 0.8) < 0.01)
+    ignored := heard(0.4)
+    check(not one.is_playing())
+    many := play_sound("cache/test tone.wav", loop = true, volume = 0.5)
+    ignored = heard(2)
+    check(many.is_playing())
+    check(abs(loudest(heard(0.1)) - 0.4) < 0.01)
+    many.stop()
+
+test "samples wait until they are heard":
+    test_sound()
+    play_samples((0..<4410).map(0.25))
+    play_samples((0..<4410).map(-0.5))
+    check(abs(seconds_waiting() - 0.2) < 0.001)
+    samples := heard(0.3)
+    check(abs(samples[2000] - 0.25) < 0.001)
+    check(abs(samples[6000] + 0.5) < 0.001)
+    check(samples[-1] == 0)
+    check(seconds_waiting() == 0)
+
+test "mistakes say what is wrong":
+    test_sound()
+    try: ignored := play_sound("nothing.wav")
+    catch problem: check(problem == "there is no sound file nothing.wav")
+    make_folder("cache")
+    write("cache/text.wav", "this is no sound")
+    said := ""
+    try: ignored := play_sound("cache/text.wav")
+    catch problem: said = problem
+    check(said == "cannot play cache/text.wav: it is not a wav, mp3 or flac file")

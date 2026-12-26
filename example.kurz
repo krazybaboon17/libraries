@@ -1,0 +1,9 @@
+# A short tune: kurz run example.kurz
+use "sound.kurz"
+
+NOTES :: {C = 262, D = 294, E = 330, F = 349, G = 392}
+
+for note in "E D C D E E E".split(" "):
+    ignored := play_tone(NOTES[note], 0.22, volume = 0.5, wave = "triangle")
+    wait(0.25)
+wait_for_sounds()
