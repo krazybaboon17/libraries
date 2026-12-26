@@ -41,6 +41,6 @@ while true:
 
 ## Good to know
 
-- The first run translates the C code, which takes up to a minute. After that, programs start as fast as others.
+- The first run translates the C code, which takes some seconds. After that, programs start as fast as others.
 - On a computer without speakers, everything goes on silently.
 - It is made with [miniaudio](https://miniaud.io) by David Reid, which is free for any use (public domain or MIT-0) and is included as `miniaudio.h`.
