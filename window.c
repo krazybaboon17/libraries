@@ -446,6 +446,8 @@ static void system_close(void) {
 #endif
 #endif
 
+#include "pad.h"
+
 void kurz_window_close(void) {
     if (is_open && !is_test) system_close();
     is_open = false;
@@ -468,6 +470,8 @@ const char *kurz_window_open(const char *title, int64_t w, int64_t h, int64_t ti
     if (!pixels || !enlarged) return "there is not enough memory";
     is_closed = false;
     mouse_x = mouse_y = 0;
+    pad_held = 0;
+    memset(sticks, 0, sizeof sticks);
     const char *problem = is_test ? "" : system_open(title);
     is_open = !*problem;
     last_time = 0;
@@ -490,11 +494,13 @@ bool kurz_window_next(double each_second) {
     if (frame_time > 0.25) frame_time = 0.25;            /* after a pause, things do not jump */
     last_time = now;
     system_show();
+    read_pad();
     if (is_closed) kurz_window_close();
     return is_open;
 }
 
 double kurz_window_seconds(void) { return frame_time; }
+double kurz_window_stick(int64_t part) { return part >= 0 && part < 4 ? sticks[part] : 0; }
 int64_t kurz_window_mouse(int64_t part) { return part ? mouse_y : mouse_x; }
 bool kurz_window_held(const char *name) { return place_of(held, held_count, name) >= 0; }
 bool kurz_window_pressed(const char *name) { return place_of(fresh, fresh_count, name) >= 0; }
@@ -502,6 +508,7 @@ bool kurz_window_pressed(const char *name) { return place_of(fresh, fresh_count,
 /* In a test: a key goes down or up, or the mouse goes somewhere */
 void kurz_window_key(const char *name, bool is_down) { key_changed(name, is_down); }
 void kurz_window_move(int64_t x, int64_t y) { mouse_x = (int)x, mouse_y = (int)y; }
+void kurz_window_set_stick(int64_t part, double value) { if (part >= 0 && part < 4) sticks[part] = value; }
 
 /* A color such as #ff8800, #f80 or a name as a number, or -1 */
 int64_t kurz_window_color(const char *text) {

@@ -1,4 +1,4 @@
-# A window with pixels, shapes, text, keys and the mouse, for games, drawings and emulators.
+# A window with pixels, shapes, text, keys, the mouse and a gamepad, for games, drawings and emulators.
 
 use "window.c":
     link windows "-lgdi32 -luser32"
@@ -14,6 +14,8 @@ use "window.c":
     kurz_window_pressed(key: text): bool
     kurz_window_key(key: text, is_down: bool)
     kurz_window_move(x: int, y: int)
+    kurz_window_stick(part: int): float
+    kurz_window_set_stick(part: int, value: float)
     kurz_window_color(color: text): int
     kurz_window_get(x: int, y: int): int
     kurz_window_box(x: int, y: int, width: int, height: int, color: int)
@@ -62,6 +64,12 @@ model Window:
     mouse_x(): int = kurz_window_mouse(0)
     mouse_y(): int = kurz_window_mouse(1)
 
+    # The sticks of a gamepad, from -1 (left, up) to 1 (right, down), or 0 without a gamepad. Its buttons are keys:
+    # is_held("pad_a"), and pad_b, pad_x, pad_y, pad_up, pad_down, pad_left, pad_right, pad_l1 to pad_l3, pad_r1 to
+    # pad_r3, pad_start, pad_select.
+    stick_x(side = "left"): float = kurz_window_stick(if side == "right": 2 else: 0)
+    stick_y(side = "left"): float = kurz_window_stick(if side == "right": 3 else: 1)
+
     # The color of a pixel, such as "#ff8800", for tests
     color(x: int, y: int): text =
         number := kurz_window_get(x, y)
@@ -75,11 +83,15 @@ open_window(title: text, width: int, height: int, scale = 1, pictures_a_second: 
     if problem != "": fail("cannot open the window: {problem}")
     Window(width, height, pictures_a_second)
 
-# For tests: windows are not shown. press("left") holds a key, release("left") lets it go, move_mouse(10, 5) moves.
+# For tests: windows are not shown. press("left") holds a key, release("left") lets it go, move_mouse(10, 5) and
+# move_stick(-1, 0) move.
 test_window() = kurz_window_test()
 press(key: text) = kurz_window_key(key, true)
 release(key: text) = kurz_window_key(key, false)
 move_mouse(x: int, y: int) = kurz_window_move(x, y)
+move_stick(x: float, y: float, side = "left") =
+    kurz_window_set_stick(if side == "right": 2 else: 0, x)
+    kurz_window_set_stick(if side == "right": 3 else: 1, y)
 
 test "shapes, text and colors":
     test_window()
@@ -115,6 +127,16 @@ test "keys and the mouse":
     move_mouse(3, 4)
     check(w.mouse_x() == 3 and w.mouse_y() == 4)
     check(abs(w.seconds() - 1 / 60) < 0.001)
+
+test "a gamepad":
+    test_window()
+    w := open_window("test", 10, 10)
+    check(w.stick_x() == 0 and w.stick_y("right") == 0 and not w.is_held("pad_a"))
+    press("pad_a")
+    move_stick(-0.5, 1)
+    move_stick(0.25, -1, "right")
+    check(w.is_held("pad_a") and w.was_pressed("pad_a") and not w.is_held("a"))
+    check(w.stick_x() == -0.5 and w.stick_y() == 1 and w.stick_x("right") == 0.25 and w.stick_y("right") == -1)
 
 test "mistakes say what is wrong":
     test_window()

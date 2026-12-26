@@ -31,7 +31,11 @@ while window.next():
 | `window.draw(pixels, width, x, y, size = 1)` | A picture as a list with red, green, blue and how solid it is for each pixel, such as `image.pixels` of the package [images](https://github.com/kurz-lang/kurz-images) or the screen of an emulator |
 | `window.is_held("left")`, `window.was_pressed("space")` | Keys, by the names of the terminal library; the mouse is `"click"` and `"right_click"` |
 | `window.mouse_x()`, `window.mouse_y()` | Where the mouse is |
+| `window.is_held("pad_a")` | A button of a gamepad: `pad_a pad_b pad_x pad_y pad_up pad_down pad_left pad_right pad_l1 pad_l2 pad_l3 pad_r1 pad_r2 pad_r3 pad_start pad_select` |
+| `window.stick_x()`, `window.stick_y()` | A stick of a gamepad, from -1 (left, up) to 1 (right, down); `window.stick_x("right")` is the other one |
 | `window.close()` | Closes it |
+
+Gamepads work without anything to install. The first one that is connected is used. On Windows, those that work like an Xbox gamepad are found; one for PlayStation needs a program such as Steam or DS4Windows. On a PlayStation gamepad `pad_a` is the cross, `pad_b` the circle, `pad_x` the square and `pad_y` the triangle.
 
 A color is `"#ff8800"`, `"#f80"` or a name such as `"orange"`.
 
@@ -43,6 +47,6 @@ A color is `"#ff8800"`, `"#f80"` or a name such as `"orange"`.
 
 ## Tests
 
-After `test_window()`, windows are not shown. `press("left")`, `release("left")` and `move_mouse(x, y)` play, and `window.color(x, y)` looks at the picture.
+After `test_window()`, windows are not shown. `press("left")`, `release("left")`, `move_mouse(x, y)` and `move_stick(x, y)` play, and `window.color(x, y)` looks at the picture.
 
 The letters are from [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper (public domain). The idea of the C side is from [fenster](https://github.com/zserge/fenster) by Serge Zaitsev (MIT).
