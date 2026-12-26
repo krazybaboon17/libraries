@@ -1,0 +1,9 @@
+# Draws a picture, saves it, and makes a small one from it: kurz run example.kurz
+use "images.kurz"
+
+picture := new_image(320, 200, "#14141f")
+for j in 0..<8: picture.circle(40 + j * 34, 100, 30 - j * 2, ["red", "orange", "yellow", "green", "cyan", "blue", "purple", "pink"][j])
+picture.line(0, 180, 319, 180, "white")
+picture.save("example.png")
+picture.resized(80).save("small.png")
+print("example.png is {picture.width} by {picture.height}, and small.png is {open_image("small.png").width} wide")
