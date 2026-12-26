@@ -1,0 +1,15 @@
+# Opens a real window for a moment, for the tests on GitHub: the tests in window.kurz do not show one.
+use "window.kurz"
+window := open_window("on screen", 100, 80, scale = 2)
+time, pictures := 0.0, 0
+while pictures < 30 and window.next():
+    window.clear("#204060")
+    window.box(10, 10, 20, 20, "orange")
+    time += window.seconds()
+    pictures++
+print(pictures, time > 0.4)
+window.close()
+again := open_window("again", 50, 50)
+print(again.next())
+again.close()
+print("done")
