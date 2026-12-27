@@ -1,5 +1,6 @@
 #!/bin/bash
-# Checks the list: every package can be installed by its name and used, and its tests pass. Needs kurz on the PATH.
+# Checks the official libraries in the folders here, and then the list: every package can be installed and used, and its
+# tests pass. Needs kurz on the PATH.
 cd "$(dirname "$0")" || exit 1
 list=$PWD/list.txt failed=0
 problem() { echo "FAILED $*"; failed=1; }
@@ -8,6 +9,25 @@ names=$(tr -d '\r' < "$list" | grep -v '^#' | awk 'NF { print $1 }')
 work=$(mktemp -d)
 export KURZ_PACKAGE_LIST=$list
 command -v cygpath > /dev/null && KURZ_PACKAGE_LIST=$(cygpath -m "$list")
+
+# As they are in the last commit here: each can be installed from its folder, alone, and its example can be built
+here=$PWD
+command -v cygpath > /dev/null && here=$(cygpath -m "$PWD")
+for folder in */; do
+    name=${folder%/}
+    grep -q "^$name " <<< "$(tr -d '\r' < "$list")" || problem "$name: it is not in list.txt"
+    mkdir "$work/own-$name" && cd "$work/own-$name" || exit 1
+    if kurz install "$here//$name" && [ "$(ls packages)" = "$name" ]; then
+        kurz test "packages/$name/$name.kurz" || problem "$name: its tests"
+        for file in "packages/$name"/*.kurz; do
+            [ "$file" = "packages/$name/$name.kurz" ] || kurz build "$file" || problem "$name: $file cannot be built"
+        done
+    else
+        problem "$name: it cannot be installed from its folder"
+    fi
+    cd - > /dev/null || exit 1
+done
+
 while read -r name address about; do
     [[ $address == https://* ]] || { problem "$name: the address must start with https://"; continue; }
     [ -n "$about" ] || { problem "$name: say what it does"; continue; }
