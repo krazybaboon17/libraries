@@ -1,0 +1,6 @@
+*.exe
+/example
+/packages/
+/cache/
+example.png
+small.png

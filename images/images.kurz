@@ -1,0 +1,177 @@
+# Images: opens png, jpg, bmp and gif pictures, changes them, draws on them and saves them.
+
+use "images.c":
+    kurz_images_open(path: text): text
+    kurz_images_width(): int
+    kurz_images_height(): int
+    kurz_images_take(pixels: [byte])
+    kurz_images_save(path: text, pixels: [byte], width: int, height: int, kind: int, quality: int): int
+    kurz_images_resize(old: [byte], width: int, height: int, new: [byte], new_width: int, new_height: int, smooth: bool)
+    kurz_images_draw(to: [byte], width: int, height: int, picture: [byte], picture_width: int, picture_height: int, x: int, y: int)
+
+# A picture. pixels has 4 numbers from 0 to 255 for each: red, green, blue, and how solid it is.
+model Image:
+    width: int
+    height: int
+    pixels: [int]
+
+    # The color in one place, such as "#ff8800"; "" outside the picture. A see-through one has 8 digits.
+    color(x: int, y: int): text =
+        if not is_inside(x, y): return ""
+        place := (y * width + x) * 4
+        "#{(place..<place + if pixels[place + 3] == 255: 3 else: 4).map(two_digits(pixels[it])).join("")}"
+
+    # Draws one pixel, a filled box or a line. What is outside the picture is left out.
+    dot(x: int, y: int, color: text) = put(x, y, color_parts(color))
+
+    box(x: int, y: int, box_width: int, box_height: int, color: text) =
+        parts := color_parts(color)
+        for row in max(y, 0)..<min(y + box_height, height):
+            for column in max(x, 0)..<min(x + box_width, width): put(column, row, parts)
+
+    line(x1: int, y1: int, x2: int, y2: int, color: text) =
+        parts := color_parts(color)
+        steps := max(abs(x2 - x1), abs(y2 - y1), 1)
+        for j in 0..steps: put(round(x1 + (x2 - x1) * j / steps), round(y1 + (y2 - y1) * j / steps), parts)
+
+    circle(x: int, y: int, radius: int, color: text) =
+        parts := color_parts(color)
+        for row in y - radius..y + radius:
+            for column in x - radius..x + radius:
+                if (column - x) * (column - x) + (row - y) * (row - y) <= radius * radius + radius: put(column, row, parts)
+
+    # Puts another picture on this one
+    draw(picture: Image, x = 0, y = 0) = kurz_images_draw(pixels, width, height, picture.pixels, picture.width, picture.height, x, y)
+
+    # These give a new picture. With only a width, the height fits. smooth = false keeps the edges of pixel art sharp.
+    resized(new_width: int, new_height = 0, smooth = true): Image =
+        fitting := if new_height > 0: new_height else: max(1, round(height * new_width / width))
+        result := new_image(new_width, fitting)
+        kurz_images_resize(pixels, width, height, result.pixels, new_width, fitting, smooth)
+        result
+
+    cut(x: int, y: int, new_width: int, new_height: int): Image =
+        result := new_image(new_width, new_height)
+        result.draw(Image(width, height, pixels), -x, -y)
+        result
+
+    turned(): Image =                              # a quarter to the right
+        result := new_image(height, width)
+        for y in 0..<height:
+            for x in 0..<width:
+                for part in 0..3: result.pixels[(x * height + height - 1 - y) * 4 + part] = pixels[(y * width + x) * 4 + part]
+        result
+
+    mirrored(): Image =
+        result := new_image(width, height)
+        for y in 0..<height:
+            for x in 0..<width:
+                for part in 0..3: result.pixels[(y * width + width - 1 - x) * 4 + part] = pixels[(y * width + x) * 4 + part]
+        result
+
+    gray(): Image =
+        result := pixels.copy()
+        for j in 0..<width * height:
+            light := (pixels[j * 4] * 299 + pixels[j * 4 + 1] * 587 + pixels[j * 4 + 2] * 114 + 500) // 1000
+            for part in 0..2: result[j * 4 + part] = light
+        Image(width, height, result)
+
+    # Saves as png, jpg or bmp, by the end of the name. quality is for jpg, from 1 to 100.
+    save(path: text, quality = 90) =
+        kinds := ["png", "jpg", "bmp"]
+        ending := path.split(".")[-1].lower().replace("jpeg", "jpg")
+        if ending not in kinds: fail("a picture is saved as .png, .jpg or .bmp, not as {path}")
+        if kurz_images_save(path, pixels, width, height, kinds.find(ending), quality) == 0: fail("cannot write {path}")
+
+    is_inside(x: int, y: int) = x >= 0 and y >= 0 and x < width and y < height
+
+    put(x: int, y: int, parts: [int]) =
+        if is_inside(x, y):
+            place := (y * width + x) * 4
+            for j in 0..3: pixels[place + j] = parts[j]
+
+COLORS :: {black = "#000000", white = "#ffffff", red = "#ff0000", green = "#00a000", blue = "#0000ff", yellow = "#ffff00", orange = "#ff8800", purple = "#8000c0", pink = "#ff80c0", brown = "#805030", gray = "#808080", cyan = "#00c0c0", none = "#00000000"}
+
+two_digits(number: int) = "{"0123456789abcdef"[number >> 4]}{"0123456789abcdef"[number & 15]}"
+
+# "#ff8800", "#f80" or a name as red, green, blue and how solid
+color_parts(color: text): [int] =
+    code := COLORS.get(color, color).lower()
+    digits := if code.length in [4, 5]: code[1..].characters().map("{it}{it}").join("") else: code[1..]
+    if not code.starts_with("#") or digits.length not in [6, 8] or digits.characters().any("0123456789abcdef".find(it) < 0): fail("\"{color}\" is not a color; write \"#ff8800\" or one of {COLORS.keys().join(", ")}")
+    parts := (0..<digits.length // 2).map("0123456789abcdef".find(digits[it * 2]) * 16 + "0123456789abcdef".find(digits[it * 2 + 1]))
+    if parts.length == 3: parts.add(255)
+    parts
+
+# An empty picture, see-through or in one color
+new_image(width: int, height: int, color = "none"): Image =
+    if width < 1 or height < 1 or width > 30000 or height > 30000: fail("a picture needs a width and a height from 1 to 30000, not {width} and {height}")
+    parts := color_parts(color)
+    Image(width, height, if parts[0] == parts[1] and parts[1] == parts[2] and parts[2] == parts[3]: (0..<width * height * 4).map(parts[0]) else: (0..<width * height * 4).map(parts[it & 3]))
+
+# Opens a png, jpg, bmp or gif file
+open_image(path: text): Image =
+    if not file_exists(path): fail("there is no picture {path}")
+    problem := kurz_images_open(path)
+    if problem != "": fail("cannot open {path}: {problem}")
+    result := new_image(kurz_images_width(), kurz_images_height())
+    kurz_images_take(result.pixels)
+    result
+
+test "drawing and colors":
+    picture := new_image(20, 10, "white")
+    picture.box(-5, 2, 10, 3, "#ff8800")
+    picture.line(0, 9, 19, 9, "blue")
+    picture.dot(100, 100, "red")
+    check(picture.color(4, 4) == "#ff8800")
+    check(picture.color(5, 4) == "#ffffff")
+    check(picture.color(19, 9) == "#0000ff")
+    check(picture.color(20, 9) == "")
+    picture.circle(10, 4, 2, "#f00")
+    check(picture.color(12, 4) == "#ff0000")
+    check(picture.color(13, 4) == "#ffffff")
+    check(new_image(2, 2).color(0, 0) == "#00000000")
+
+test "pictures are saved and opened again":
+    make_folder("cache")
+    picture := new_image(30, 20, "#102030")
+    picture.box(3, 3, 5, 5, "#ff000080")
+    for name in ["ä b.png", "c.bmp"]:
+        picture.save("cache/{name}")
+        again := open_image("cache/{name}")
+        check(again.width == 30 and again.height == 20)
+        check(again.color(0, 0) == "#102030")
+    check(open_image("cache/ä b.png").pixels == picture.pixels)
+    picture.save("cache/d.jpg", quality = 95)
+    check(open_image("cache/d.jpg").color(25, 15).starts_with("#1"))
+
+test "new pictures from old ones":
+    picture := new_image(4, 2, "black")
+    picture.box(0, 0, 2, 2, "white")
+    check(picture.resized(2).color(0, 0) == "#ffffff")
+    check(picture.resized(2).height == 1)
+    check(picture.resized(1).color(0, 0) == "#808080")
+    check(picture.resized(8, 4, smooth = false).color(3, 3) == "#ffffff")
+    check(picture.resized(8, 4, smooth = false).color(4, 0) == "#000000")
+    check(picture.cut(1, 0, 2, 2).color(0, 0) == "#ffffff" and picture.cut(1, 0, 2, 2).color(1, 1) == "#000000")
+    check(picture.mirrored().color(3, 0) == "#ffffff")
+    turned := picture.turned()
+    check(turned.width == 2 and turned.color(0, 0) == "#ffffff" and turned.color(0, 3) == "#000000")
+    check(new_image(1, 1, "red").gray().color(0, 0) == "#4c4c4c")
+
+test "see-through pictures are mixed":
+    under := new_image(2, 1, "black")
+    under.draw(new_image(1, 1, "#ffffff80"), 1, 0)
+    check(under.color(0, 0) == "#000000" and under.color(1, 0) == "#808080")
+
+test "mistakes say what is wrong":
+    said: [text] := []
+    make_folder("cache")
+    write("cache/text.png", "no picture")
+    for job in [() => print(open_image("nothing.png").width), () => print(open_image("cache/text.png").width), () => new_image(2, 2).save("a.txt"), () => new_image(1, 1).dot(0, 0, "redd")]:
+        try: job()
+        catch problem: said.add(problem)
+    check(said[0] == "there is no picture nothing.png")
+    check(said[1].starts_with("cannot open cache/text.png: "))
+    check(said[2] == "a picture is saved as .png, .jpg or .bmp, not as a.txt")
+    check(said[3].starts_with("\"redd\" is not a color"))
