@@ -1,0 +1,150 @@
+# A window with pixels, shapes, text, keys, the mouse and a gamepad, for games, drawings and emulators.
+
+use "window.c":
+    link windows "-lgdi32 -luser32"
+    link linux "-lX11"
+    link mac "-framework Cocoa -framework CoreGraphics -lobjc"
+    kurz_window_open(title: text, width: int, height: int, scale: int): text
+    kurz_window_close()
+    kurz_window_test()
+    kurz_window_next(each_second: float): bool
+    kurz_window_seconds(): float
+    kurz_window_mouse(part: int): int
+    kurz_window_held(key: text): bool
+    kurz_window_pressed(key: text): bool
+    kurz_window_key(key: text, is_down: bool)
+    kurz_window_move(x: int, y: int)
+    kurz_window_stick(part: int): float
+    kurz_window_set_stick(part: int, value: float)
+    kurz_window_color(color: text): int
+    kurz_window_get(x: int, y: int): int
+    kurz_window_box(x: int, y: int, width: int, height: int, color: int)
+    kurz_window_line(x1: int, y1: int, x2: int, y2: int, color: int)
+    kurz_window_circle(x: int, y: int, radius: int, color: int)
+    kurz_window_write(x: int, y: int, words: text, color: int, size: int)
+    kurz_window_pixels(pixels: [byte], width: int, height: int, x: int, y: int, size: int)
+
+# The number of a color: "#ff8800", "#f80" or a name
+number_of(color: text): int =
+    number := kurz_window_color(color)
+    if number < 0: fail("\"{color}\" is not a color; write \"#ff8800\" or black, white, red, green, blue, yellow, orange, purple, pink, brown, gray or cyan")
+    number
+
+model Window:
+    width: int
+    height: int
+    pictures_a_second: float
+
+    # Shows what was drawn and waits for the next picture: while window.next(): ... False when the window is closed.
+    next(): bool = kurz_window_next(pictures_a_second)
+
+    # How long the last picture took, so that things move as fast on every computer: x += 100 * window.seconds()
+    seconds(): float = kurz_window_seconds()
+    close() = kurz_window_close()
+
+    clear(color = "black") = kurz_window_box(0, 0, width, height, number_of(color))
+    dot(x: float, y: float, color = "white") = kurz_window_box(round(x), round(y), 1, 1, number_of(color))
+    box(x: float, y: float, box_width: float, box_height: float, color = "white") = kurz_window_box(round(x), round(y), round(box_width), round(box_height), number_of(color))
+    line(x1: float, y1: float, x2: float, y2: float, color = "white") = kurz_window_line(round(x1), round(y1), round(x2), round(y2), number_of(color))
+    circle(x: float, y: float, radius: float, color = "white") = kurz_window_circle(round(x), round(y), round(radius), number_of(color))
+
+    # Letters are 8 pixels wide and high, times size. The font has the letters of English.
+    write(x: float, y: float, words: text, color = "white", size = 1) = kurz_window_write(round(x), round(y), words, number_of(color), max(size, 1))
+
+    # A picture as a list with red, green, blue and how solid it is for each pixel, from 0 to 255. With the package
+    # images: window.draw(image.pixels, image.width, x, y)
+    draw(pixels: [int], picture_width: int, x: float = 0, y: float = 0, size = 1) =
+        if picture_width < 1 or pixels.length % (picture_width * 4) != 0: fail("a picture needs 4 numbers for each pixel, but {pixels.length} do not fit a width of {picture_width}")
+        kurz_window_pixels(pixels, picture_width, pixels.length // 4 // picture_width, round(x), round(y), max(size, 1))
+
+    # Keys have the names of the terminal library: "a", "left", "space", "enter", "escape", "shift", "f1". The mouse is
+    # "click" and "right_click".
+    is_held(key: text): bool = kurz_window_held(key)
+    was_pressed(key: text): bool = kurz_window_pressed(key)
+    mouse_x(): int = kurz_window_mouse(0)
+    mouse_y(): int = kurz_window_mouse(1)
+
+    # The sticks of a gamepad, from -1 (left, up) to 1 (right, down), or 0 without a gamepad. Its buttons are keys:
+    # is_held("pad_a"), and pad_b, pad_x, pad_y, pad_up, pad_down, pad_left, pad_right, pad_l1 to pad_l3, pad_r1 to
+    # pad_r3, pad_start, pad_select.
+    stick_x(side = "left"): float = kurz_window_stick(if side == "right": 2 else: 0)
+    stick_y(side = "left"): float = kurz_window_stick(if side == "right": 3 else: 1)
+
+    # The color of a pixel, such as "#ff8800", for tests
+    color(x: int, y: int): text =
+        number := kurz_window_get(x, y)
+        if number < 0: "" else: "#{(0..5).map("0123456789abcdef"[(number >> (20 - it * 4)) & 15]).join("")}"
+
+# Opens a window. With scale = 3, each pixel is 3 pixels wide and high on the screen.
+open_window(title: text, width: int, height: int, scale = 1, pictures_a_second: float = 60): Window =
+    if width < 1 or height < 1 or scale < 1 or width * scale > 10000 or height * scale > 10000: fail("a window cannot be {width * scale} by {height * scale} pixels")
+    if pictures_a_second < 1 or pictures_a_second > 1000: fail("a window shows from 1 to 1000 pictures a second")
+    problem := kurz_window_open(title, width, height, scale)
+    if problem != "": fail("cannot open the window: {problem}")
+    Window(width, height, pictures_a_second)
+
+# For tests: windows are not shown. press("left") holds a key, release("left") lets it go, move_mouse(10, 5) and
+# move_stick(-1, 0) move.
+test_window() = kurz_window_test()
+press(key: text) = kurz_window_key(key, true)
+release(key: text) = kurz_window_key(key, false)
+move_mouse(x: int, y: int) = kurz_window_move(x, y)
+move_stick(x: float, y: float, side = "left") =
+    kurz_window_set_stick(if side == "right": 2 else: 0, x)
+    kurz_window_set_stick(if side == "right": 3 else: 1, y)
+
+test "shapes, text and colors":
+    test_window()
+    w := open_window("test", 40, 20)
+    w.clear("#102030")
+    w.box(-2, -2, 5, 5, "red")
+    w.line(0, 10, 39, 10, "#0f0")
+    w.circle(30, 5, 3)
+    check(w.color(2, 2) == "#ff0000" and w.color(3, 2) == "#102030")
+    check(w.color(39, 10) == "#00ff00" and w.color(40, 10) == "")
+    check(w.color(33, 5) == "#ffffff" and w.color(34, 5) == "#102030")
+    w.clear()
+    w.write(0, 0, "I")
+    check((0..<8).any(w.color(it, 3) == "#ffffff"))
+    check(w.color(9, 3) == "#000000")
+
+test "pictures are mixed and enlarged":
+    test_window()
+    w := open_window("test", 10, 10)
+    w.clear("white")
+    w.draw([255, 0, 0, 255, 0, 0, 0, 128], 2, 2, 2, size = 2)
+    check(w.color(3, 3) == "#ff0000" and w.color(4, 3) == "#7f7f7f" and w.color(6, 3) == "#ffffff")
+
+test "keys and the mouse":
+    test_window()
+    w := open_window("test", 10, 10)
+    press("left")
+    press("space")
+    check(w.is_held("left") and w.was_pressed("space") and not w.is_held("right"))
+    release("left")
+    check(w.next())
+    check(not w.is_held("left") and w.is_held("space") and not w.was_pressed("space"))
+    move_mouse(3, 4)
+    check(w.mouse_x() == 3 and w.mouse_y() == 4)
+    check(abs(w.seconds() - 1 / 60) < 0.001)
+
+test "a gamepad":
+    test_window()
+    w := open_window("test", 10, 10)
+    check(w.stick_x() == 0 and w.stick_y("right") == 0 and not w.is_held("pad_a"))
+    press("pad_a")
+    move_stick(-0.5, 1)
+    move_stick(0.25, -1, "right")
+    check(w.is_held("pad_a") and w.was_pressed("pad_a") and not w.is_held("a"))
+    check(w.stick_x() == -0.5 and w.stick_y() == 1 and w.stick_x("right") == 0.25 and w.stick_y("right") == -1)
+
+test "mistakes say what is wrong":
+    test_window()
+    w := open_window("test", 10, 10)
+    said: [text] := []
+    for job in [() => w.clear("redd"), () => w.draw([1, 2, 3], 1), () => print(open_window("two", 5, 5).width)]:
+        try: job()
+        catch problem: said.add(problem)
+    check(said[0].starts_with("\"redd\" is not a color"))
+    check(said[1] == "a picture needs 4 numbers for each pixel, but 3 do not fit a width of 1")
+    check(said[2] == "cannot open the window: there is already a window")

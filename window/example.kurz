@@ -1,0 +1,25 @@
+# A small game: keep the ball up with the left and right keys. Escape or closing the window ends it.
+use "window.kurz"
+
+window := open_window("Keep it up", 200, 150, scale = 3)
+paddle, x, y := 80.0, 100.0, 40.0
+across, down := 60.0, 70.0
+points, best := 0, 0
+while window.next() and not window.is_held("escape"):
+    time := window.seconds()
+    if window.is_held("left"): paddle = max(0.0, paddle - 150 * time)
+    if window.is_held("right"): paddle = min(160.0, paddle + 150 * time)
+    x += across * time
+    y += down * time
+    if x < 4 or x > 196: across = if x < 4: abs(across) else: -abs(across)
+    if y < 14: down = abs(down)
+    if down > 0 and y > 136 and y < 142 and x > paddle - 4 and x < paddle + 44:
+        down = -down * 1.05
+        points++
+        best = max(best, points)
+    if y > 160: x, y, down, points = 100.0, 40.0, 70.0, 0
+
+    window.clear("#14141f")
+    window.write(4, 3, "points {points}   best {best}", "#8888aa")
+    window.box(paddle, 140, 40, 5, "orange")
+    window.circle(x, y, 4)

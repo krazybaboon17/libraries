@@ -1,0 +1,48 @@
+name: Tests
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          repository: kurz-lang/kurz
+          path: kurz
+      - name: Set up Kurz
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: kurz\setup.cmd
+      - name: Set up Kurz
+        shell: bash
+        run: |
+          [ "$RUNNER_OS" = Windows ] || kurz/setup.sh
+          echo "$PWD/kurz" >> "$GITHUB_PATH"
+      - uses: actions/checkout@v5
+        with:
+          path: library
+      - name: Get what a window needs
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libx11-dev xvfb
+      - name: Test the library
+        shell: bash
+        working-directory: library
+        run: |
+          kurz test window.kurz
+          show=""
+          [ "$RUNNER_OS" = Linux ] && show="xvfb-run -a"
+          $show kurz run on_screen.kurz
+          kurz build on_screen.kurz
+          if [ "$RUNNER_OS" = Windows ]; then ./on_screen.exe; else $show ./on_screen; fi
+          kurz build example.kurz
+          kurz build catch.kurz
