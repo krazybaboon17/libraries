@@ -24,7 +24,7 @@ Any other library on GitHub works too, with `kurz install owner/name`, also when
 
 ## Add yours
 
-1. Make a repository with a file of the same name as the package: `money` has `money.kurz`. The repository can also be called `kurz-money`. The quickest way is to copy [kurz-statistics](https://github.com/kurz-lang/kurz-statistics) with **Use this template**.
+1. Make a repository with a file of the same name as the package: `money` has `money.kurz`. The repository can also be called `kurz-money`. The quickest way is to copy the files of the folder [statistics](statistics), including `.github`, into a new repository.
 2. Put tests in the file (`test "name":`) and say in the README what it does.
 3. Add one line to [list.txt](list.txt) and one to the table above, in alphabetical order, with a pull request.
 
