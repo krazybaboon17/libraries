@@ -10,6 +10,8 @@ use "window.c":
     kurz_window_next(each_second: float): bool
     kurz_window_seconds(): float
     kurz_window_mouse(part: int): int
+    kurz_window_hold(is_held: bool)
+    kurz_window_moved(part: int): int
     kurz_window_held(key: text): bool
     kurz_window_pressed(key: text): bool
     kurz_window_key(key: text, is_down: bool)
@@ -64,6 +66,12 @@ model Window:
     was_pressed(key: text): bool = kurz_window_pressed(key)
     mouse_x(): int = kurz_window_mouse(0)
     mouse_y(): int = kurz_window_mouse(1)
+
+    # For looking around in 3D: hides the mouse and keeps it here; then mouse_moved_x and mouse_moved_y say how far it went
+    # since the last picture. Give the player a key, such as escape, that lets it go: window.hold_mouse(false)
+    hold_mouse(is_held = true) = kurz_window_hold(is_held)
+    mouse_moved_x(): int = kurz_window_moved(0)
+    mouse_moved_y(): int = kurz_window_moved(1)
 
     # The sticks of a gamepad, from -1 (left, up) to 1 (right, down), or 0 without a gamepad. Its buttons are keys:
     # is_held("pad_a"), and pad_b, pad_x, pad_y, pad_up, pad_down, pad_left, pad_right, pad_l1 to pad_l3, pad_r1 to
@@ -128,6 +136,20 @@ test "keys and the mouse":
     move_mouse(3, 4)
     check(w.mouse_x() == 3 and w.mouse_y() == 4)
     check(abs(w.seconds() - 1 / 60) < 0.001)
+
+test "holding the mouse":
+    test_window()
+    w := open_window("test", 100, 100)
+    move_mouse(10, 10)
+    check(w.mouse_moved_x() == 0)
+    w.hold_mouse()
+    move_mouse(15, 7)
+    check(w.mouse_moved_x() == 5 and w.mouse_moved_y() == -3)
+    check(w.next() and w.mouse_moved_x() == 0)
+    w.hold_mouse(false)
+    move_mouse(50, 50)
+    check(w.mouse_moved_x() == 0)
+    w.close()
 
 test "a gamepad":
     test_window()

@@ -15,7 +15,10 @@ static uint32_t *enlarged;            /* the same, as large as the window, for L
 static int width, height, scale;
 static bool is_open, is_closed, is_test;
 static int mouse_x, mouse_y;
+static bool is_mouse_held;             /* it is hidden and stays in the window, and only how far it moves counts */
+static int moved_x, moved_y;
 static double last_time, frame_time;
+static bool (*show_with)(void);       /* of the package space, which shows the picture with the graphics card */
 
 /* The keys that are down, by name, and those that went down since the last picture */
 #define MOST_KEYS 48
@@ -89,6 +92,10 @@ static LRESULT CALLBACK on_event(HWND place, UINT kind, WPARAM first, LPARAM sec
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC screen = BeginPaint(place, &paint);
+        if (show_with) {
+            EndPaint(place, &paint);
+            return 0;
+        }
         BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB, 0, 0, 0, 0, 0}, {{0, 0, 0, 0}}};
         SetStretchBltMode(screen, COLORONCOLOR);
         StretchDIBits(screen, 0, 0, width * scale, height * scale, 0, 0, width, height, pixels, &info, DIB_RGB_COLORS, SRCCOPY);
@@ -142,7 +149,7 @@ static const char *system_open(const char *title) {
 }
 
 static void system_show(void) {
-    InvalidateRect(window, NULL, FALSE);
+    if (!show_with || !show_with()) InvalidateRect(window, NULL, FALSE);
     MSG event;
     while (PeekMessageW(&event, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&event);
@@ -150,7 +157,23 @@ static void system_show(void) {
     }
 }
 
+static void system_hold(bool is_held) {
+    ShowCursor(!is_held);
+    POINT middle = {width * scale / 2, height * scale / 2};
+    ClientToScreen(window, &middle);
+    if (is_held) SetCursorPos(middle.x, middle.y);
+}
+
+/* How far the mouse went from the middle, and back to it */
+static void system_moved(void) {
+    POINT middle = {width * scale / 2, height * scale / 2}, place;
+    if (GetForegroundWindow() != window || !ClientToScreen(window, &middle) || !GetCursorPos(&place)) return;
+    moved_x = place.x - middle.x, moved_y = place.y - middle.y;
+    if (moved_x || moved_y) SetCursorPos(middle.x, middle.y);
+}
+
 static void system_close(void) { DestroyWindow(window); }
+void *kurz_window_system(int part) { return part ? NULL : window; }
 
 static double system_time(void) {
     LARGE_INTEGER often, count;
@@ -188,6 +211,21 @@ static void enlarge(void) {
 }
 
 #if defined(__APPLE__)
+void *kurz_window_system(int part) { (void)part; return NULL; }     /* the processor draws */
+extern int CGAssociateMouseAndMouseCursorPosition(unsigned int);
+extern int CGDisplayHideCursor(uint32_t);
+extern int CGDisplayShowCursor(uint32_t);
+extern void CGGetLastMouseDelta(int32_t *, int32_t *);
+static void system_hold(bool is_held) {
+    CGAssociateMouseAndMouseCursorPosition(!is_held);
+    if (is_held) CGDisplayHideCursor(0);
+    else CGDisplayShowCursor(0);
+}
+static void system_moved(void) {
+    int32_t x = 0, y = 0;
+    CGGetLastMouseDelta(&x, &y);
+    moved_x = x, moved_y = y;
+}
 /* Mac: AppKit through the functions of Objective-C, declared here so that no headers of Apple are needed */
 typedef struct objc_object *id;
 typedef struct objc_selector *SEL;
@@ -417,8 +455,10 @@ static const char *key_name(XKeyEvent *event) {
 }
 
 static void system_show(void) {
-    enlarge();
-    XPutImage(display, window, pen, image, 0, 0, 0, 0, (unsigned int)(width * scale), (unsigned int)(height * scale));
+    if (!show_with || !show_with()) {
+        enlarge();
+        XPutImage(display, window, pen, image, 0, 0, 0, 0, (unsigned int)(width * scale), (unsigned int)(height * scale));
+    }
     XFlush(display);
     while (XPending(display)) {
         XEvent event;
@@ -440,16 +480,52 @@ static void system_show(void) {
     }
 }
 
+static void system_hold(bool is_held) {
+    if (!is_held) {
+        XUndefineCursor(display, window);
+        return;
+    }
+    char nothing[1] = {0};
+    XColor black = {0};
+    Pixmap dot = XCreateBitmapFromData(display, window, nothing, 1, 1);
+    Cursor hidden = XCreatePixmapCursor(display, dot, dot, &black, &black, 0, 0);
+    XDefineCursor(display, window, hidden);
+    XFreeCursor(display, hidden);
+    XFreePixmap(display, dot);
+    XWarpPointer(display, None, window, 0, 0, 0, 0, width * scale / 2, height * scale / 2);
+}
+
+static void system_moved(void) {
+    Window focus, root, child;
+    int state, x, y, root_x, root_y;
+    unsigned int buttons;
+    XGetInputFocus(display, &focus, &state);
+    if (focus != window || !XQueryPointer(display, window, &root, &child, &root_x, &root_y, &x, &y, &buttons)) return;
+    moved_x = x - width * scale / 2, moved_y = y - height * scale / 2;
+    if (moved_x || moved_y) XWarpPointer(display, None, window, 0, 0, 0, 0, width * scale / 2, height * scale / 2);
+}
+
 static void system_close(void) {
     XDestroyWindow(display, window);
     XCloseDisplay(display);
 }
+void *kurz_window_system(int part) { return part ? (void *)(uintptr_t)window : display; }
 #endif
 #endif
 
 #include "pad.h"
 
+void kurz_window_hold(bool wants) {
+    if (!is_open || wants == is_mouse_held) return;
+    is_mouse_held = wants;
+    moved_x = moved_y = 0;
+    if (!is_test) system_hold(wants);
+}
+int64_t kurz_window_moved(int64_t part) { return part ? moved_y : moved_x; }
+
 void kurz_window_close(void) {
+    kurz_window_hold(false);
+    show_with = NULL;
     if (is_open && !is_test) system_close();
     is_open = false;
     held_count = fresh_count = 0;
@@ -483,6 +559,7 @@ const char *kurz_window_open(const char *title, int64_t w, int64_t h, int64_t ti
 bool kurz_window_next(double each_second) {
     if (!is_open) return false;
     fresh_count = 0;
+    moved_x = moved_y = 0;
     if (is_test) {
         frame_time = 1 / each_second;
         return !is_closed;
@@ -495,6 +572,7 @@ bool kurz_window_next(double each_second) {
     if (frame_time > 0.25) frame_time = 0.25;            /* after a pause, things do not jump */
     last_time = now;
     system_show();
+    if (is_mouse_held) system_moved();
     read_pad();
     if (is_closed) kurz_window_close();
     return is_open;
@@ -508,7 +586,10 @@ bool kurz_window_pressed(const char *name) { return place_of(fresh, fresh_count,
 
 /* In a test: a key goes down or up, or the mouse goes somewhere */
 void kurz_window_key(const char *name, bool is_down) { key_changed(name, is_down); }
-void kurz_window_move(int64_t x, int64_t y) { mouse_x = (int)x, mouse_y = (int)y; }
+void kurz_window_move(int64_t x, int64_t y) {
+    if (is_mouse_held) moved_x += (int)x - mouse_x, moved_y += (int)y - mouse_y;
+    mouse_x = (int)x, mouse_y = (int)y;
+}
 void kurz_window_set_stick(int64_t part, double value) { if (part >= 0 && part < 4) sticks[part] = value; }
 
 /* A color such as #ff8800, #f80 or a name as a number, or -1 */
@@ -534,7 +615,7 @@ static inline void put(int64_t x, int64_t y, int64_t color) {
     if (x >= 0 && y >= 0 && x < width && y < height) pixels[y * width + x] = (uint32_t)color;
 }
 
-int64_t kurz_window_get(int64_t x, int64_t y) { return is_open && x >= 0 && y >= 0 && x < width && y < height ? (int64_t)pixels[y * width + x] : -1; }
+int64_t kurz_window_get(int64_t x, int64_t y) { return is_open && x >= 0 && y >= 0 && x < width && y < height ? (int64_t)(pixels[y * width + x] & 0xffffff) : -1; }
 
 void kurz_window_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
     if (!pixels) return;
@@ -648,3 +729,10 @@ void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left,
         }
     }
 }
+
+/* For other packages: the picture, and what the system calls the window */
+uint32_t *kurz_window_picture(int *w, int *h, int *times, bool *in_test) {
+    *w = width, *h = height, *times = scale, *in_test = is_test;
+    return is_open ? pixels : NULL;
+}
+void kurz_window_show_with(bool (*show)(void)) { show_with = show; }

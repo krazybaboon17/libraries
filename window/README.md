@@ -31,6 +31,7 @@ while window.next():
 | `window.draw(pixels, width, x, y, size = 1)` | A picture as a list with red, green, blue and how solid it is for each pixel, such as `image.pixels` of the package [images](../images) or the screen of an emulator |
 | `window.is_held("left")`, `window.was_pressed("space")` | Keys, by the names of the terminal library; the mouse is `"click"` and `"right_click"` |
 | `window.mouse_x()`, `window.mouse_y()` | Where the mouse is |
+| `window.hold_mouse()`, `window.mouse_moved_x()`, `window.mouse_moved_y()` | Hides the mouse and keeps it in the window, to look around in 3D: how far it went since the last picture. `window.hold_mouse(false)` lets it go |
 | `window.is_held("pad_a")` | A button of a gamepad: `pad_a pad_b pad_x pad_y pad_up pad_down pad_left pad_right pad_l1 pad_l2 pad_l3 pad_r1 pad_r2 pad_r3 pad_start pad_select` |
 | `window.stick_x()`, `window.stick_y()` | A stick of a gamepad, from -1 (left, up) to 1 (right, down); `window.stick_x("right")` is the other one |
 | `window.close()` | Closes it |
