@@ -98,15 +98,37 @@ model Sprite:
         time += seconds
         is_on_ground = false
         is_at_wall = false
+        was_on_ground := level.slopes and level.standing(self)
         far := max(abs(speed_x), abs(speed_y)) * seconds
         steps := 1 + floor(far / (level.size / 2))
         for i in 1..steps:
             if speed_x != 0: move_sideways(level, speed_x * seconds / steps)
             if speed_y != 0: move_down(level, speed_y * seconds / steps)
+            if level.slopes: self.stand_on_slope(level, was_on_ground)
+
+    # On a slope, the middle of the feet is on its surface. Who walks down a slope stays on it, and does not hop.
+    stand_on_slope(level: Level, was_on_ground: bool) =
+        middle, feet := x + width / 2, y + height
+        surface := level.slope_under(middle, feet)
+        if speed_y < 0: return
+        if surface < 0:
+            # At the foot of a slope, the ground is a little lower than its last step
+            ground := (game_last(feet, level.size) + 1) * level.size
+            if was_on_ground and not is_on_ground and ground - feet <= level.size / 2 and level.is_solid(x, ground, width, 1):
+                y = ground - height
+                speed_y = 0
+                is_on_ground = true
+            return
+        if feet >= surface or was_on_ground and surface - feet <= level.size / 2:
+            y = surface - height
+            speed_y = 0
+            is_on_ground = true
 
     move_sideways(level: Level, distance: float) =
         x += distance
-        if level.is_solid(x, y, width, height):
+        # Beside a slope is earth, which its end leads onto, so only what is higher than a step stops there
+        step := if level.slopes and level.is_near_slope(x - distance + width / 2, y + height): level.size else: 0
+        if level.is_solid(x, y, width, max(1, height - step)):
             size := level.size
             x = if distance > 0: game_last(x + width, size) * size - width else: (floor(x / size) + 1) * size
             speed_x = 0
@@ -117,11 +139,31 @@ model Sprite:
         feet := y + height
         y += distance
         row := game_last(y + height, size)
+        if distance > 0 and level.slopes and level.slope_under(x + width / 2, y + height) >= 0: return
         lands := distance > 0 and feet <= row * size and level.has_platform(x, width, row)
         if lands or level.is_solid(x, y, width, height):
             y = if distance > 0: row * size - height else: (floor(y / size) + 1) * size
             speed_y = 0
             if distance > 0: is_on_ground = true
+
+    # Walks to the first place of a path and takes it off when it is there: enemy.walk(way, 40, seconds). way is what
+    # level.path gives. Whether it is still on its way
+    walk(way: [(float, float)], speed: float, seconds: float): bool =
+        time += seconds
+        left := speed * seconds
+        while way and left > 0:
+            goal_x, goal_y := way[0]
+            far := max(abs(goal_x - x), abs(goal_y - y))
+            if goal_x != x: faces_left = goal_x < x
+            if far <= left:
+                x, y = goal_x, goal_y
+                left -= far
+                ignored := way.remove_at(0)
+            else:
+                x += (goal_x - x) * left / far
+                y += (goal_y - y) * left / far
+                left = 0
+        way.length > 0
 
     touches(other: Sprite): bool = x < other.x + other.width and other.x < x + width and y < other.y + other.height and other.y < y + height
 
@@ -151,6 +193,7 @@ model Level:
     pictures: {text: Picture}
     solid: text             # the letters that stop sprites
     platforms: text         # the letters that stop them only from above
+    slopes: text            # two letters: a slope that goes up to the right, and one that goes down to the right
     width: int              # of the whole level, in pixels
     height: int
 
@@ -186,6 +229,56 @@ model Level:
         if not platforms or row < 0 or row >= rows.length: return false
         (max(0, floor(x / size))..min(rows[row].length - 1, game_last(x + box_width, size))).any(rows[row][it] in platforms)
 
+    # How high the ground of the slope at this place is, or -1 if there is none. The feet can be just under the slope.
+    slope_under(at_x: float, feet: float): float =
+        column := floor(at_x / size)
+        for row in [game_last(feet, size) - 1, game_last(feet, size), game_last(feet, size) + 1]:
+            letter := self.block(column, row)
+            if letter == "" or letter not in slopes: continue
+            along := at_x - column * size
+            surface := (row + 1) * size - (if letter == slopes[0]: along else: size - along)
+            if feet >= surface - size / 2 and feet <= surface + size: return surface
+        -1.0
+
+    is_near_slope(at_x: float, feet: float): bool =
+        row := game_last(feet, size)
+        for i in row - 1..row + 1:
+            for near in [at_x - size / 2, at_x, at_x + size / 2]:
+                letter := self.block(floor(near / size), i)
+                if letter != "" and letter in slopes: return true
+        false
+
+    standing(sprite: Sprite): bool = sprite.speed_y >= 0 and abs(self.slope_under(sprite.x + sprite.width / 2, sprite.y + sprite.height) - sprite.y - sprite.height) < 0.01 or self.is_solid(sprite.x, sprite.y + sprite.height, sprite.width, 1)
+
+    # The shortest way over blocks that are not solid, from block to block, as places in pixels: first the next one, last
+    # the one with the goal. Empty if there is no way. For a world seen from above; see sprite.walk.
+    path(from_x: float, from_y: float, to_x: float, to_y: float): [(float, float)] =
+        columns := width // size
+        first := floor(from_y / size) * columns + floor(from_x / size)
+        goal := floor(to_y / size) * columns + floor(to_x / size)
+        if self.at(from_x, from_y) == "" or self.at(to_x, to_y) == "" or self.at(to_x, to_y) in solid: return []
+        before := [-1] * (columns * rows.length)
+        before[first] = first
+        waiting := [first]
+        next := 0
+        while next < waiting.length and before[goal] < 0:
+            here := waiting[next]
+            next += 1
+            row, column := here // columns, here % columns
+            for (i, j) in [(row - 1, column), (row, column + 1), (row + 1, column), (row, column - 1)]:
+                if i < 0 or i >= rows.length or j < 0 or j >= columns: continue
+                place := i * columns + j
+                if before[place] < 0 and rows[i][j] not in solid:
+                    before[place] = here
+                    waiting.add(place)
+        found: [(float, float)] = []
+        if before[goal] < 0: return found
+        step := goal
+        while step != first:
+            found.add((float(step % columns * size), float(step // columns * size)))
+            step = before[step]
+        found.reverse()
+
     # Only the blocks that can be seen
     draw(window: Window, camera = Camera()) =
         left, top := round(camera.x), round(camera.y)
@@ -196,12 +289,13 @@ model Level:
 
 # A level drawn with letters, one line for each row of blocks. pictures says how the letters look: they all have the
 # size of a block, and higher or wider ones reach over the blocks to the right and below.
-new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", platforms = ""): Level =
+new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", platforms = "", slopes = ""): Level =
     if size < 1: fail("a block needs a size of at least 1")
+    if slopes.length not in [0, 2]: fail("slopes needs two letters, such as \"/\\\\\": up to the right, and down to the right")
     lines := game_rows(drawing)
     columns := lines.max(it.length).length
     rows := lines.map(line => (line + " ".repeat(columns - line.length)).characters())
-    Level(rows, size, pictures, solid.replace(" ", ""), platforms.replace(" ", ""), columns * size, rows.length * size)
+    Level(rows, size, pictures, solid.replace(" ", ""), platforms.replace(" ", ""), slopes, columns * size, rows.length * size)
 
 # Which part of the world is seen: give it to draw
 model Camera:
@@ -216,6 +310,84 @@ model Camera:
 # Where to start so that middle is in the middle. A level that is smaller than the window is shown in the middle.
 game_between(middle: float, seen: int, all: int): float =
     if all <= seen: (all - seen) / 2 else: round(max(0.0, min(float(all - seen), middle - seen / 2)))
+
+# Sparks, dust, snow and explosions: small boxes that fly apart and disappear
+model OneParticle(x: float, y: float, speed_x: float, speed_y: float, left: float, color: text, size: int)
+
+model Particles:
+    all: [OneParticle] = []
+    most = 2000             # the oldest go when there are more
+
+    # Throws some from one place in every direction. gravity in move pulls them down.
+    burst(x: float, y: float, count = 20, color = "white", speed: float = 80, seconds: float = 0.6, size = 1) =
+        for i in 1..count:
+            angle, fast := random(0, 6283) / 1000, speed * random(30, 100) / 100
+            all.add(OneParticle(x, y, cos(angle) * fast, sin(angle) * fast, seconds * random(50, 100) / 100, color, size))
+        if all.length > most: all = all[all.length - most..]
+
+    move(seconds: float, gravity: float = 0) =
+        for p in all:
+            p.speed_y += gravity * seconds
+            p.x += p.speed_x * seconds
+            p.y += p.speed_y * seconds
+            p.left -= seconds
+        all = all.where(it.left > 0)
+
+    draw(window: Window, camera = Camera()) =
+        for p in all: window.box(p.x - camera.x, p.y - camera.y, p.size, p.size, p.color)
+
+# Writes in the middle between left and left + width
+write_middle(window: Window, words: text, left: float, width: float, y: float, color = "white", size = 1) =
+    window.write(left + (width - words.length * 8 * size) / 2, y, words, color, size)
+
+# A button to click. For each picture: if start.is_clicked(window): ...
+model GameButton:
+    words: text
+    x: float
+    y: float
+    width: int
+    height: int
+    color = "#3b5dc9"
+    light = "#5b7dff"       # with the mouse on it
+
+    is_under(window: Window): bool =
+        mouse_x, mouse_y := window.mouse_x(), window.mouse_y()
+        x <= mouse_x < x + width and y <= mouse_y < y + height
+
+    is_clicked(window: Window): bool = window.was_pressed("click") and self.is_under(window)
+
+    draw(window: Window) =
+        window.box(x, y, width, height, if self.is_under(window): light else: color)
+        write_middle(window, words, x, width, y + (height - 7) // 2)
+
+# A list to choose from, with the arrows and enter, a gamepad or the mouse. For each picture:
+# chosen := menu.choose(window), which is -1 until something is chosen, then menu.draw(window)
+model GameMenu:
+    title: text
+    choices: [text]
+    now = 0
+    color = "white"
+    light = "yellow"
+    mouse = -1              # where the mouse was, so that it only takes over when it moves
+
+    top(window: Window): int = max(0, (window.height - choices.length * 14 - 30) // 2)
+
+    choose(window: Window): int =
+        if not choices: return -1
+        if window.was_pressed("down") or window.was_pressed("pad_down"): now = (now + 1) % choices.length
+        if window.was_pressed("up") or window.was_pressed("pad_up"): now = (now + choices.length - 1) % choices.length
+        row := (window.mouse_y() - self.top(window) - 27) // 14
+        is_on_row := window.mouse_y() >= self.top(window) + 27 and row < choices.length
+        place := window.mouse_y() * 100000 + window.mouse_x()
+        if is_on_row and place != mouse and mouse >= 0 or is_on_row and window.was_pressed("click"): now = row
+        mouse = place
+        if window.was_pressed("enter") or window.was_pressed("space") or window.was_pressed("pad_a") or is_on_row and window.was_pressed("click"): now else: -1
+
+    draw(window: Window) =
+        write_middle(window, title, 0, window.width, self.top(window), light, 2)
+        for i, choice in choices:
+            y := self.top(window) + 30 + i * 14
+            write_middle(window, if i == now: "> {choice} <" else: choice, 0, window.width, y, if i == now: light else: color)
 
 test "pictures":
     art := pixel_art("\nr.\n.b\nrr\n", {r = "red", b = "#0000ff"})
@@ -341,4 +513,135 @@ test "the camera, and only drawing what is seen":
     small := new_level("#", {"#" = block}, size = 10)
     camera.follow(s, small, w)
     check(camera.x == -5 and camera.y == 0)
+    w.close()
+
+test "slopes: up, down, and the ground at both ends":
+    level := new_level("""
+              
+              
+              
+     /##\\     
+    /####\\    
+##############
+""", {}, size = 10, slopes = "/\\")
+    s := Sprite(5, 40, 8, 10)
+    highest, air := 100.0, 0
+    for i in 1..400:
+        s.speed_x = 60.0
+        s.speed_y += 13
+        s.move_in(level, 1 / 60)
+        highest = min(highest, s.y)
+        if not s.is_on_ground: air += 1
+        if 40 <= s.x + 4 < 60: check(abs(s.y + 10 - (50 - (s.x + 4 - 40))) < 0.01, "up at {s.x}: {s.y}")
+        if 80 <= s.x + 4 < 100: check(abs(s.y + 10 - (30 + (s.x + 4 - 80))) < 0.01, "down at {s.x}: {s.y}")
+    check(highest == 20 and s.y == 40 and s.x == 132 and air == 0, "highest {highest} y {s.y} x {s.x} air {air}")
+    for i in 1..400:
+        s.speed_x = -300.0
+        s.speed_y += 13
+        s.move_in(level, 1 / 60)
+        check(s.y <= 40 and s.y >= 20)
+    check(s.x == 0 and s.y == 40)
+    s.x, s.y, s.speed_y = 46.0, 0.0, 0.0
+    for i in 1..100:
+        s.speed_y += 13
+        s.move_in(level, 1 / 60)
+    check(s.y == 30 and s.is_on_ground, "falling onto a slope: {s.y}")
+    s.speed_y = -200.0
+    s.move_in(level, 1 / 60)
+    check(s.y < 30 and not s.is_on_ground)
+
+test "slopes for small and large sprites, and a wall behind one":
+    level := new_level("""
+                 
+                 
+                #
+     /##\\       #
+    /####\\      #
+#################
+""", {}, size = 10, slopes = "/\\")
+    for (width, height) in [(4, 6), (8, 10), (10, 16), (14, 24), (18, 28)]:
+        for speed in [30.0, 90.0, 400.0]:
+            s := Sprite(1, 50 - height, width, height)
+            for i in 1..900:
+                s.speed_x = speed
+                s.speed_y += 13
+                s.move_in(level, 1 / 60)
+                check(s.y + height <= 50 and s.y + height >= 29.9, "{width} x {height} at {speed}: {s.x} {s.y}")
+            check(s.x == 160 - width and s.is_at_wall and s.y == 50 - height, "{width} x {height} at {speed}: {s.x} {s.y}")
+            for i in 1..900:
+                s.speed_x = -speed
+                s.speed_y += 13
+                s.move_in(level, 1 / 60)
+            check(s.x == 0 and s.y == 50 - height, "back, {width} x {height} at {speed}: {s.x} {s.y}")
+
+test "the shortest way":
+    level := new_level("""
+s  # 
+ # # 
+ #   
+ ####
+    g
+""", {}, size = 10)
+    way := level.path(0, 0, 45, 45)
+    check(way.length == 8 and way[0] == (0.0, 10.0) and way[-1] == (40.0, 40.0))
+    check(level.path(5, 5, 45, 5).length == 8)
+    check(level.path(0, 0, 30, 0).length == 0 and level.path(0, 0, 500, 0).length == 0 and level.path(0, 0, 1, 1).length == 0)
+    s := Sprite(0, 0, 10, 10)
+    steps := 0
+    while s.walk(way, 50, 0.1): steps += 1
+    check(s.x == 40 and s.y == 40 and steps == 15 and not s.faces_left, "{steps}")
+    closed := new_level("a#b", {}, size = 10)
+    check(closed.path(0, 0, 20, 0).length == 0)
+
+test "particles":
+    p := Particles()
+    p.burst(50, 50, 30, "red", 100, 0.5)
+    check(p.all.length == 30)
+    p.move(0.1)
+    check(p.all.all(abs(it.x - 50) <= 10.01 and abs(it.y - 50) <= 10.01) and p.all.any(it.x != 50))
+    p.move(0.5)
+    check(p.all.length == 0)
+    p.most = 10
+    for i in 1..5: p.burst(i, 0, 4)
+    check(p.all.length == 10 and p.all[-1].x == 5)
+    p.move(0.1, 100)
+    check(p.all.sum(it.speed_y) > -1000)
+
+test "menus and buttons":
+    test_window()
+    w := open_window("test", 160, 100)
+    menu := GameMenu("Fox", ["Play", "Load", "Quit"])
+    check(menu.choose(w) == -1 and menu.now == 0)
+    press("down")
+    check(menu.choose(w) == -1 and menu.now == 1)
+    release("down")
+    check(w.next())
+    press("up")
+    press("enter")
+    check(menu.choose(w) == 0)
+    release("up")
+    release("enter")
+    check(w.next())
+    move_mouse(80, menu.top(w) + 30 + 28)
+    check(menu.choose(w) == -1 and menu.now == 2)
+    press("click")
+    check(menu.choose(w) == 2)
+    release("click")
+    check(w.next())
+    move_mouse(80, menu.top(w) + 90)
+    press("click")
+    check(menu.choose(w) == -1)
+    release("click")
+    menu.draw(w)
+    button := GameButton("Go", 10, 10, 30, 12)
+    check(w.next())
+    move_mouse(39, 21)
+    check(not button.is_clicked(w))
+    press("click")
+    check(button.is_clicked(w))
+    button.draw(w)
+    check(w.color(10, 10) == "#5b7dff" and w.color(40, 10) == "#000000")
+    move_mouse(40, 21)
+    check(not button.is_clicked(w))
+    release("click")
     w.close()

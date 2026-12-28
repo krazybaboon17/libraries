@@ -22,7 +22,9 @@ for folder in */; do
     if kurz install "$here//$name" && [ "$(ls packages | LC_ALL=C sort)" = "$needed" ]; then
         kurz test "packages/$name/$name.kurz" || problem "$name: its tests"
         for file in "packages/$name"/*.kurz; do
-            [ "$file" = "packages/$name/$name.kurz" ] || kurz build "$file" || problem "$name: $file cannot be built"
+            [ "$file" = "packages/$name/$name.kurz" ] && continue
+            kurz build "$file" || problem "$name: $file cannot be built"
+            ! grep -q '^test "' "$file" || kurz test "$file" || problem "$name: the tests in $file"
         done
     else
         problem "$name: it cannot be installed from its folder"
