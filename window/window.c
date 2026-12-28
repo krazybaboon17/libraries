@@ -598,15 +598,53 @@ void kurz_window_write(int64_t x, int64_t y, const char *text, int64_t color, in
     }
 }
 
+/* One pixel of a picture on what is there. Most are solid or see-through, and those need no mixing. (n + 1 + (n >> 8)) >> 8
+   is n / 255 rounded down, for all n that can come here. */
+static inline void mix(uint32_t *place, const uint8_t *a) {
+    uint32_t solid = a[3], under = *place;
+    if (!solid) return;
+    if (solid == 255) {
+        *place = (uint32_t)a[0] << 16 | (uint32_t)a[1] << 8 | a[2];
+        return;
+    }
+    uint32_t red = a[0] * solid + (under >> 16 & 255) * (255 - solid) + 127, green = a[1] * solid + (under >> 8 & 255) * (255 - solid) + 127;
+    uint32_t blue = a[2] * solid + (under & 255) * (255 - solid) + 127;
+#define PART(n) (((n) + 1 + ((n) >> 8)) >> 8)
+    *place = PART(red) << 16 | PART(green) << 8 | PART(blue);
+#undef PART
+}
+
 /* A picture of 4 bytes for each pixel: red, green, blue and how solid it is */
 void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left, int64_t top, int64_t size) {
-    if (!pixels) return;
-    for (int64_t y = top < 0 ? 0 : top; y < top + h * size && y < height; y++)
-        for (int64_t x = left < 0 ? 0 : left; x < left + w * size && x < width; x++) {
-            const uint8_t *a = from + ((y - top) / size * w + (x - left) / size) * 4;
-            uint32_t under = pixels[y * width + x], solid = a[3];
-            uint32_t red = (a[0] * solid + (under >> 16) * (255 - solid) + 127) / 255, green = (a[1] * solid + (under >> 8 & 255) * (255 - solid) + 127) / 255;
-            uint32_t blue = (a[2] * solid + (under & 255) * (255 - solid) + 127) / 255;
-            pixels[y * width + x] = red << 16 | green << 8 | blue;
+    if (!pixels || size > 100000 || left > width || top > height || left < -w * size || top < -h * size) return;
+    int64_t first = left < 0 ? -left : 0, last = left + w * size > width ? width - left : w * size;    /* inside the picture */
+    const uint32_t one = 1;
+    const bool is_little = *(const uint8_t *)&one == 1;
+    for (int64_t y = top < 0 ? 0 : top; y < top + h * size && y < height; y++) {
+        int64_t line = y * width + left;
+        const uint8_t *row = from + (y - top) / size * w * 4;
+        if (size == 1) {
+            /* 8 pixels at a time where all of them are solid, or see-through */
+            int64_t x = first;
+            for (; x + 8 <= last; x += 8) {
+                uint32_t part[8], all = 0xff000000, any = 0;
+                memcpy(part, row + x * 4, 32);
+                for (int i = 0; i < 8; i++) all &= part[i], any |= part[i];
+                if (is_little && all >= 0xff000000)
+                    for (int i = 0; i < 8; i++) pixels[line + x + i] = (part[i] & 0xff) << 16 | (part[i] & 0xff00) | (part[i] >> 16 & 0xff);
+                else if (!is_little || any >> 24)
+                    for (int i = 0; i < 8; i++) mix(pixels + line + x + i, row + (x + i) * 4);
+            }
+            for (; x < last; x++) mix(pixels + line + x, row + x * 4);
+            continue;
         }
+        const uint8_t *a = row + first / size * 4;
+        for (int64_t x = first, inside = first % size; x < last; x++) {
+            mix(pixels + line + x, a);
+            if (++inside == size) {
+                inside = 0;
+                a += 4;
+            }
+        }
+    }
 }
