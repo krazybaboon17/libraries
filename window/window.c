@@ -12,6 +12,7 @@
 
 static uint32_t *pixels;              /* the picture: 0xRRGGBB for each pixel */
 static uint32_t *enlarged;            /* the same, as large as the window, for Linux and Mac */
+static uint32_t *wide_line;           /* room for one line of an enlarged picture */
 static int width, height, scale;
 static bool is_open, is_closed, is_test;
 static int mouse_x, mouse_y;
@@ -545,9 +546,11 @@ const char *kurz_window_open(const char *title, int64_t w, int64_t h, int64_t ti
     width = (int)w, height = (int)h, scale = (int)times;
     free(pixels);
     free(enlarged);
+    free(wide_line);
+    wide_line = calloc((size_t)w, 4);
     pixels = calloc((size_t)(w * h), 4);
     enlarged = calloc((size_t)(w * h * times * times), 4);
-    if (!pixels || !enlarged) return "there is not enough memory";
+    if (!pixels || !enlarged || !wide_line) return "there is not enough memory";
     is_closed = false;
     mouse_x = mouse_y = 0;
     pad_held = 0;
@@ -699,38 +702,72 @@ static inline void mix(uint32_t *place, const uint8_t *a) {
 #undef PART
 }
 
+/* The same for 4 pixels at once, with steps that every processor has */
+typedef uint8_t Bytes __attribute__((vector_size(16)));
+typedef uint16_t Halves __attribute__((vector_size(16)));
+typedef uint32_t Four __attribute__((vector_size(16)));
+static inline Halves mix_two(Halves a, Halves under) {
+    Halves solid = __builtin_shufflevector(a, a, 3, 3, 3, 3, 7, 7, 7, 7);
+    Halves sum = a * solid + under * (255 - solid) + 127;
+    return (sum + 1 + (sum >> 8)) >> 8;
+}
+static inline void mix_four(uint32_t *place, const uint8_t *from) {
+    const Bytes nothing = {0};
+    Four a, under;
+    memcpy(&a, from, 16);
+    memcpy(&under, place, 16);
+    Four untouched = (Four)(a >> 24 == 0);
+    a = (a & 0xff00ff00) | (a & 0xff) << 16 | (a >> 16 & 0xff);          /* blue first, as in the window */
+#define LOW(x) (Halves)__builtin_shufflevector((Bytes)(x), nothing, 0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23)
+#define HIGH(x) (Halves)__builtin_shufflevector((Bytes)(x), nothing, 8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31)
+    Halves low = mix_two(LOW(a), LOW(under)), high = mix_two(HIGH(a), HIGH(under));
+#undef LOW
+#undef HIGH
+    Four mixed = (Four)__builtin_shufflevector((Bytes)low, (Bytes)high, 0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
+    /* The highest byte is 0 where something was drawn, and stays as it was where the picture is see-through */
+    mixed = (mixed & 0xffffff) | (under & 0xff000000 & untouched);
+    memcpy(place, &mixed, 16);
+}
+
+/* count pixels beside each other. 8 at a time, which are often all solid, or all see-through. */
+static void mix_line(uint32_t *place, const uint8_t *from, int64_t count) {
+    const uint32_t one = 1;
+    int64_t x = 0;
+    if (*(const uint8_t *)&one == 1)
+        for (; x + 8 <= count; x += 8) {
+            uint32_t part[8], all = 0xff000000, any = 0;
+            memcpy(part, from + x * 4, 32);
+            for (int i = 0; i < 8; i++) all &= part[i], any |= part[i];
+            if (all >= 0xff000000)
+                for (int i = 0; i < 8; i++) place[x + i] = (part[i] & 0xff) << 16 | (part[i] & 0xff00) | (part[i] >> 16 & 0xff);
+            else if (any >> 24) mix_four(place + x, from + x * 4), mix_four(place + x + 4, from + x * 4 + 16);
+        }
+    for (; x < count; x++) mix(place + x, from + x * 4);
+}
+
 /* A picture of 4 bytes for each pixel: red, green, blue and how solid it is */
 void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left, int64_t top, int64_t size) {
     if (!pixels || size > 100000 || left > width || top > height || left < -w * size || top < -h * size) return;
     int64_t first = left < 0 ? -left : 0, last = left + w * size > width ? width - left : w * size;    /* inside the picture */
-    const uint32_t one = 1;
-    const bool is_little = *(const uint8_t *)&one == 1;
+    int64_t made = -1;                                     /* the row that is enlarged in wide_line */
+    if (first >= last) return;
     for (int64_t y = top < 0 ? 0 : top; y < top + h * size && y < height; y++) {
-        int64_t line = y * width + left;
         const uint8_t *row = from + (y - top) / size * w * 4;
         if (size == 1) {
-            /* 8 pixels at a time where all of them are solid, or see-through */
-            int64_t x = first;
-            for (; x + 8 <= last; x += 8) {
-                uint32_t part[8], all = 0xff000000, any = 0;
-                memcpy(part, row + x * 4, 32);
-                for (int i = 0; i < 8; i++) all &= part[i], any |= part[i];
-                if (is_little && all >= 0xff000000)
-                    for (int i = 0; i < 8; i++) pixels[line + x + i] = (part[i] & 0xff) << 16 | (part[i] & 0xff00) | (part[i] >> 16 & 0xff);
-                else if (!is_little || any >> 24)
-                    for (int i = 0; i < 8; i++) mix(pixels + line + x + i, row + (x + i) * 4);
-            }
-            for (; x < last; x++) mix(pixels + line + x, row + x * 4);
+            mix_line(pixels + y * width + left + first, row + first * 4, last - first);
             continue;
         }
-        const uint8_t *a = row + first / size * 4;
-        for (int64_t x = first, inside = first % size; x < last; x++) {
-            mix(pixels + line + x, a);
-            if (++inside == size) {
-                inside = 0;
-                a += 4;
+        if (made != (y - top) / size) {
+            made = (y - top) / size;
+            for (int64_t x = first; x < last;) {
+                uint32_t dot;
+                memcpy(&dot, row + x / size * 4, 4);
+                int64_t end = (x / size + 1) * size;
+                if (end > last) end = last;
+                for (; x < end; x++) wide_line[x - first] = dot;
             }
         }
+        mix_line(pixels + y * width + left + first, (const uint8_t *)wide_line, last - first);
     }
 }
 
