@@ -39,22 +39,37 @@ model Accounts(days: int, all, sessions, misses):
     # A new account: members.add("Ana", "a long password", role = "admin")
     add(name: text, password: text, role = ""): Account =
         name = name.trim()
+        check_new(name, password)
+        add_hashed(name, hash_password(password), role)
+
+    check_new(name: text, password: text) =
         if not name or name.length > 100: fail(422, "a name has 1 to 100 letters")
         if password.length < 8: fail(422, "a password needs at least 8 letters")
         if password.length > 1000: fail(422, "this password is too long")
         if all.count("lower(name) = lower(?)", name) > 0: fail(409, "this name is taken")
-        account := Account(name, hash_password(password), role, now("UTC"))
+
+    add_hashed(name: text, hashed: text, role: text): Account =
+        account := Account(name, hashed, role, now("UTC"))
         account.id = all.add(account)
         account
 
     # For a form with the fields name and password. The browser is logged in at once and goes on to the address next.
+    # Passwords take most of a second, so the server answers others meanwhile.
     sign_up(request: Request, next = "/") =
-        account := add(request.form.get("name", ""), request.form.get("password", ""))
-        remember(account, redirect(next))
+        name := request.form.get("name", "").trim()
+        password := request.form.get("password", "")
+        check_new(name, password)
+        finish(hashed) =
+            check_new(name, password)       # someone else may have taken the name meanwhile
+            remember(add_hashed(name, hashed, ""), redirect(next))
+        answer_later(start_hash_password(password), hashed => finish(hashed))
 
     log_in(request: Request, next = "/") =
-        account := check_login(request.form.get("name", ""), request.form.get("password", ""), request.address)
-        remember(account, redirect(next))
+        name := request.form.get("name", "").trim().lower()
+        found := start_login(name, request.address)
+        password := request.form.get("password", "")[..<1001]
+        finish(right) = remember(end_login(name, request.address, found, right), redirect(next))
+        answer_later(start_check_password(password, found), right => finish(right))
 
     log_out(request: Request, next = "/") =
         sessions.run("delete from AccountSession where key = ?", sha256(request.cookies.get("session", "")))
@@ -87,15 +102,22 @@ model Accounts(days: int, all, sessions, misses):
     # address or 100 for one name.
     check_login(name: text, password: text, address: text): Account =
         name = name.trim().lower()
+        saved := start_login(name, address)
+        end_login(name, address, saved, check_password(password[..<1001], saved))
+
+    # The saved password to compare with. It counts as a wrong one until end_login, because many guesses can come at once.
+    start_login(name: text, address: text): text =
         recent := now("UTC").add_minutes(-15)
         misses.run("delete from AccountMiss where at < ?", recent)
         if misses.count("name = ? and address = ?", name, address) >= 5 or misses.count("address = ?", address) >= 50 or misses.count("name = ?", name) >= 100:
             fail(429, "too many wrong passwords; try again in 15 minutes")
         found := all.where("lower(name) = ?", name)
-        right := check_password(password[..<1001], if found: found[0].password else: accounts_nobody)
-        if not found or not right:
-            misses.add(AccountMiss(name, address, now("UTC")))
-            fail(401, "wrong name or password")
+        misses.add(AccountMiss(name, address, now("UTC")))
+        if found: found[0].password else: accounts_nobody
+
+    end_login(name: text, address: text, saved: text, right: bool): Account =
+        found := all.where("lower(name) = ? and password = ?", name, saved)      # it may have changed meanwhile
+        if not found or not right: fail(401, "wrong name or password")
         misses.run("delete from AccountMiss where name = ? and address = ?", name, address)
         found[0]
 
@@ -137,6 +159,14 @@ test "guessing is stopped":
     check(guess("a long password", "2.2.2.2") == "Bo" and members.misses.count("address = '2.2.2.2'") == 0)
     members.misses.run("update AccountMiss set at = ?", now("UTC").add_minutes(-16))
     check(guess("a long password", "1.1.1.1") == "Bo")
+
+test "a password that changes during a login does not work any more, and a guess counts before it is checked":
+    members := open_accounts(":memory:")
+    bo := members.add("Bo", "a long password")
+    saved := members.start_login("bo", "1.1.1.1")
+    check(saved == bo.password and members.misses.count() == 1)
+    members.change_password(bo, "a long password", "a longer password")
+    check((try: members.end_login("bo", "1.1.1.1", saved, true).name catch problem: problem) == "wrong name or password")
 
 test "a new password ends every login":
     members := open_accounts(":memory:")

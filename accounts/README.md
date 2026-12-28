@@ -28,7 +28,7 @@ The forms for `/signup` and `/login` are yours, with the fields `name` and `pass
 | `members.log_in(request, next = "/")`, `members.log_out(request, next = "/")` | The same for logging in and out |
 | `members.need(request, role = "")` | The account of who asks: `.id`, `.name`, `.role`, `.since`. Without a login it stops with the status 401, and with another role with 403 |
 | `members.visitor(request)` | The account of who asks, or `nothing` |
-| `members.add(name, password, role = "")` | Makes an account, such as the first admin |
+| `members.add(name, password, role = "")` | Makes an account, such as the first admin when the program starts |
 | `members.change_password(account, old, new)` | Also logs out every browser of the account |
 | `members.all` | The table of accounts, for `members.all.where("role = ?", "admin")` or `members.all.save(account)` |
 
@@ -42,5 +42,5 @@ The forms for `/signup` and `/login` are yours, with the fields `name` and `pass
 ## What it does not do
 
 - It sends no emails, so there is no "forgot my password". An admin can set a new one: `account.password = hash_password(new)`, then `members.all.save(account)`.
-- Checking a password takes most of a second on purpose, and Kurz answers one request at a time, so a site where many people log in at the same moment needs more than this.
+- Checking a password takes most of a second of one processor, on purpose. Signing up and logging in do that in the background, so nobody else waits, but `add`, `check_login` and `change_password` make the others wait.
 - Use HTTPS on the internet. Behind a proxy all visitors have the address of the proxy, so the limit for one address counts for all of them together.
