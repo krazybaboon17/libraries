@@ -33,7 +33,14 @@ jobs:
           path: libraries
       - name: Get what windows need
         if: runner.os == 'Linux'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libx11-dev xvfb libgl1 libgl1-mesa-dri
       - name: Install and test every package
         shell: bash
         run: bash libraries/check.sh
+      - name: The graphics card draws the same as the processor
+        if: always() && runner.os == 'Linux'
+        run: |
+          mkdir on_screen && cd on_screen
+          kurz install "$GITHUB_WORKSPACE/libraries//space"
+          xvfb-run -a -s "-screen 0 800x600x24" kurz run packages/space/on_screen.kurz
+          xvfb-run -a -s "-screen 0 800x600x24" kurz run packages/window/on_screen.kurz
