@@ -42,6 +42,10 @@ enum {
 #define F(result, name, inputs) static result (GL_CALL *gl##name) inputs;
 GL_FUNCTIONS
 #undef F
+/* Not in every OpenGL 2: marks that tell when the card has come to them */
+static void *(GL_CALL *glFenceSync)(unsigned, unsigned);
+static unsigned (GL_CALL *glClientWaitSync)(void *, unsigned, uint64_t);
+static void (GL_CALL *glDeleteSync)(void *);
 
 #ifdef _WIN32
 static HDC card_place;
@@ -143,6 +147,7 @@ static struct {
     int known_count, x, y, row_height;                      /* where the next one goes on the shared one */
     Large large[MOST_LARGE];
     int64_t time;
+    void *marks[2];                                         /* the ends of the last two pictures */
 } card;
 
 static unsigned new_texture(int w, int h, const void *from, unsigned order) {
@@ -279,6 +284,15 @@ static void card_show(void) {
     add_quad(card.picture, 0, 0, (float)width, (float)height, 0, 1, 1, 0, 0xffffff);
     draw_corners();
     swap_card();
+    /* When the card is slower than the game, only two pictures wait for it: with more, keys would seem slow */
+    if (glFenceSync && glClientWaitSync && glDeleteSync) {
+        if (card.marks[0]) {
+            glClientWaitSync(card.marks[0], 1, 1000000000);
+            glDeleteSync(card.marks[0]);
+        }
+        card.marks[0] = card.marks[1];
+        card.marks[1] = glFenceSync(0x9117, 0);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, card.target);
     glViewport(0, 0, width, height);
     glEnable(GL_BLEND);
@@ -297,6 +311,14 @@ static bool make_card(void) {
 #define F(result, name, inputs) if (!(*(void **)&gl##name = card_function("gl" #name))) return false;
     GL_FUNCTIONS
 #undef F
+    /* On Linux, functions that the driver does not have can be found too, so what it says counts */
+    const char *version = (const char *)glGetString(0x1f02), *more = (const char *)glGetString(0x1f03);
+    double number = version ? atof(version) : 0;
+    if (number < 3 && !(more && strstr(more, "GL_ARB_framebuffer_object"))) return false;
+    bool has_marks = number > 3.15 || (more && strstr(more, "GL_ARB_sync"));
+    *(void **)&glFenceSync = has_marks ? card_function("glFenceSync") : NULL;
+    *(void **)&glClientWaitSync = has_marks ? card_function("glClientWaitSync") : NULL;
+    *(void **)&glDeleteSync = has_marks ? card_function("glDeleteSync") : NULL;
     /* Some computers only act as if there were a card, which is slower than drawing here */
     const char *name = (const char *)glGetString(GL_RENDERER);
     if (card_wish != 1 && (!name || strstr(name, "llvmpipe") || strstr(name, "softpipe") || strstr(name, "SwiftShader") || strstr(name, "GDI Generic"))) return false;

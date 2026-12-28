@@ -522,13 +522,13 @@ void *kurz_window_system(int part) { return part ? (void *)(uintptr_t)window : d
 #include "pad.h"
 #include "card.h"
 
-/* A scene that draws more than 3 million pixels of pictures each time, for 20 pictures, takes the processor 5 ms or more.
-   Then the graphics card draws. */
+/* A scene that draws more than 2.5 million pixels of pictures each time, for 20 pictures, takes the processor 4 ms or more.
+   Then the graphics card draws. See-through pixels take three times as long, and count so. */
 static int64_t work;
 static int heavy_count, sent_count;
 static bool card_failed;
 static void count_work(void) {
-    heavy_count = work > 3000000 ? heavy_count + 1 : 0;
+    heavy_count = work > 2500000 ? heavy_count + 1 : 0;
     /* Pictures that change each time, as in an emulator, take longer to send to the card than to draw here */
     sent_count = card_sent > 1000000 ? sent_count + 1 : 0;
     work = card_sent = 0;
@@ -781,7 +781,7 @@ static void mix_line(uint32_t *place, const uint8_t *from, int64_t count) {
             for (int i = 0; i < 8; i++) all &= part[i], any |= part[i];
             if (all >= 0xff000000)
                 for (int i = 0; i < 8; i++) place[x + i] = (part[i] & 0xff) << 16 | (part[i] & 0xff00) | (part[i] >> 16 & 0xff);
-            else if (any >> 24) mix_four(place + x, from + x * 4), mix_four(place + x + 4, from + x * 4 + 16);
+            else if (any >> 24) mix_four(place + x, from + x * 4), mix_four(place + x + 4, from + x * 4 + 16), work += 16;
         }
     for (; x < count; x++) mix(place + x, from + x * 4);
 }
