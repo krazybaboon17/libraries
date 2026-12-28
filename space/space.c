@@ -12,6 +12,7 @@
 /* What the window package gives */
 extern uint32_t *kurz_window_picture(int *width, int *height, int *scale, bool *is_test);
 extern void *kurz_window_system(int part);
+extern int kurz_window_count(void);
 extern void kurz_window_show_with(bool (*show)(void));
 
 enum { PARTS = 11 };                       /* of a corner: place, direction, place in the picture, color */

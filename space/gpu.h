@@ -41,6 +41,7 @@ F(void, GenerateMipmap, (unsigned))
 static struct {
     bool is_impossible, is_open;
     void *window;
+    int number;                                             /* which window it is */
     unsigned shapes, flat, screen, corners;                 /* the two programs, the picture of the window, and its corners */
     int both, middle, turn, sun, shade, is_flat, size, sky, mist, has_picture;
     int width, height, scale;
@@ -203,7 +204,7 @@ static bool draw_flat(void) {
     int width, height, scale;
     bool is_test;
     uint32_t *pixels = kurz_window_picture(&width, &height, &scale, &is_test);
-    if (!pixels || !gpu.is_open || gpu_window() != gpu.window) return false;
+    if (!pixels || !gpu.is_open || kurz_window_count() != gpu.number) return false;
     glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
     glUseProgram(gpu.flat);
@@ -245,8 +246,9 @@ bool kurz_space_read(void) {
 static bool gpu_start(int width, int height, int scale) {
     void *window = gpu_window();
     if (gpu.is_impossible || !window) return false;
-    if (!gpu.is_open || gpu.window != window) {
+    if (!gpu.is_open || kurz_window_count() != gpu.number) {
         gpu.window = window;
+        gpu.number = kurz_window_count();
         gpu.is_open = false;
         for (int i = 0; i < shape_count; i++) shapes[i].buffer = 0;
         for (int i = 0; i < picture_count; i++) pictures[i].name = 0;
