@@ -9,5 +9,6 @@ live https://github.com/kurz-lang/libraries//live web pages that change without 
 online https://github.com/kurz-lang/libraries//online multiplayer games and other programs that talk over a network: hosts, players and messages
 pages https://github.com/kurz-lang/libraries//pages the look and the parts of web pages: menus, cards, forms, tables, charts and a style, or css, for light and dark
 sound https://github.com/kurz-lang/libraries//sound play music, audio files and tones, and sound that the program makes itself: wav, mp3 and flac
+space https://github.com/kurz-lang/libraries//space 3D games: shapes, light, fog, pictures on walls, an eye that walks, and bodies that stop at walls
 statistics https://github.com/kurz-lang/libraries//statistics median, percentiles, deviation, correlation and trends for lists of numbers
 window https://github.com/kurz-lang/libraries//window a window for games, graphics and emulators: pixels, shapes, text, the keyboard and the mouse

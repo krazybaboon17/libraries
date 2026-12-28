@@ -13,6 +13,7 @@ The official libraries for [Kurz](https://github.com/kurz-lang/kurz), each in a 
 | [online](online) | Multiplayer games and other programs that talk over a network: hosts, players and messages |
 | [pages](pages) | The look and the parts of web pages: a menu, cards, forms, tables and charts |
 | [sound](sound) | Play sound files, tones and samples that the program makes itself |
+| [space](space) | 3D games: shapes, light, fog, pictures on walls, an eye that walks around, and bodies that stop at walls |
 | [statistics](statistics) | Median, percentiles, deviation, correlation and trends for lists of numbers |
 | [window](window) | A window with pixels, shapes, text, keys and the mouse, for games and emulators |
 
