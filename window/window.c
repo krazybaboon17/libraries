@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "font.h"
+#include "letters.h"
 
 static uint32_t *pixels;              /* the picture: 0xRRGGBB for each pixel */
 static uint32_t *enlarged;            /* the same, as large as the window, for Linux and Mac */
@@ -556,17 +557,40 @@ void kurz_window_circle(int64_t x, int64_t y, int64_t radius, int64_t color) {
             if ((i - x) * (i - x) + (j - y) * (j - y) <= radius * radius + radius) put(i, j, color);
 }
 
+/* The next letter of a text, and moves behind it */
+static uint32_t next_letter(const unsigned char **at) {
+    const unsigned char *c = *at;
+    uint32_t code = *c++;
+    int more = code >= 0xf0 ? 3 : code >= 0xe0 ? 2 : code >= 0xc0 ? 1 : 0;
+    if (more) code &= 0x3fu >> more;
+    while (more-- && (*c & 0xc0) == 0x80) code = code << 6 | (*c++ & 0x3f);
+    *at = c;
+    return code;
+}
+
+static const unsigned char *shape_of(uint32_t code) {
+    if (code < 128) return (const unsigned char *)font8x8_basic[code];
+    int low = 0, high = (int)(sizeof more_letters / sizeof *more_letters) - 1;
+    while (low <= high) {
+        int middle = (low + high) / 2;
+        if (more_letters[middle].code == code) return more_letters[middle].shape;
+        if (more_letters[middle].code < code) low = middle + 1;
+        else high = middle - 1;
+    }
+    return (const unsigned char *)font8x8_basic['?'];
+}
+
 void kurz_window_write(int64_t x, int64_t y, const char *text, int64_t color, int64_t size) {
     if (!pixels) return;
     int64_t start = x;
-    for (const unsigned char *c = (const unsigned char *)text; *c; c++) {
-        if (*c == '\n') {
+    for (const unsigned char *c = (const unsigned char *)text; *c;) {
+        uint32_t code = next_letter(&c);
+        if (code == '\n') {
             x = start;
             y += 9 * size;
             continue;
         }
-        if ((*c & 0xc0) == 0x80) continue;                  /* the rest of a letter that is not in the font */
-        const char *shape = font8x8_basic[*c < 128 ? *c : '?'];
+        const unsigned char *shape = shape_of(code);
         for (int row = 0; row < 8; row++)
             for (int column = 0; column < 8; column++)
                 if (shape[row] >> column & 1) kurz_window_box(x + column * size, y + row * size, size, size, color);

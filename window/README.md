@@ -49,4 +49,4 @@ A color is `"#ff8800"`, `"#f80"` or a name such as `"orange"`.
 
 After `test_window()`, windows are not shown. `press("left")`, `release("left")`, `move_mouse(x, y)` and `move_stick(x, y)` play, and `window.color(x, y)` looks at the picture.
 
-The letters are from [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper (public domain). The idea of the C side is from [fenster](https://github.com/zserge/fenster) by Serge Zaitsev (MIT).
+The letters are those of English and the other languages of Europe with their accents, Cyrillic and Greek. The English ones are from [font8x8](https://github.com/dhepper/font8x8) by Daniel Hepper (public domain). The idea of the C side is from [fenster](https://github.com/zserge/fenster) by Serge Zaitsev (MIT).

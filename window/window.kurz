@@ -48,7 +48,8 @@ model Window:
     line(x1: float, y1: float, x2: float, y2: float, color = "white") = kurz_window_line(round(x1), round(y1), round(x2), round(y2), number_of(color))
     circle(x: float, y: float, radius: float, color = "white") = kurz_window_circle(round(x), round(y), round(radius), number_of(color))
 
-    # Letters are 8 pixels wide and high, times size. The font has the letters of English.
+    # Letters are 8 pixels wide and high, times size. The font has English, the other languages of Europe with their
+    # accents, Cyrillic and Greek; ? stands for what it does not have.
     write(x: float, y: float, words: text, color = "white", size = 1) = kurz_window_write(round(x), round(y), words, number_of(color), max(size, 1))
 
     # A picture as a list with red, green, blue and how solid it is for each pixel, from 0 to 255. With the package
@@ -148,3 +149,23 @@ test "mistakes say what is wrong":
     check(said[0].starts_with("\"redd\" is not a color"))
     check(said[1] == "a picture needs 4 numbers for each pixel, but 3 do not fit a width of 1")
     check(said[2] == "cannot open the window: there is already a window")
+
+test "letters of many languages":
+    test_window()
+    w := open_window("test", 30, 10)
+    drawn(letter) =
+        w.clear("black")
+        w.write(0, 0, letter)
+        (0..<64).map(if w.color(it % 8, it // 8) == "#ffffff": "#" else: ".").join("")
+    unknown := drawn("?")
+    seen: {text: text} = {}
+    for letter in "ÄÖÜäöüßÀàÂâÇçÉéÈèÊêËëÎîÏïÔôÙùÛûÿœæÑñÁáÍíÓóÚúÅåØøĄąĆćĘęŁłŃńŚśŹźŻżČčĎďĚěŇňŘřŠšŤťŮůÝýŽžȘșȚțĂăĞğİıŞşŐőŰűÃãÕõÐðÞþБбГгДдЖжЗзИиЙйЛлПпУФфЦцЧчШшЩщЪъЫыЬьЭэЮюЯяЄєҐґΔΘΛΞΣΨΩαβγδεζηθικλμνξπρσςτυφχψωάέήίύώ".characters():
+        shape := drawn(letter)
+        check(shape != unknown and shape.has("#"), "{letter} is missing")
+        check(shape not in seen, "{letter} looks like {seen.get(shape, "")}")
+        seen[shape] = letter
+    check(drawn("日") == unknown)
+    w.clear("black")
+    w.write(0, 0, "éa")
+    check((8..15).any(w.color(it, 4) == "#ffffff") and not (16..29).any(w.color(it, 4) == "#ffffff"))
+    w.close()
