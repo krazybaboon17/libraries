@@ -1,0 +1,154 @@
+# Accounts for a website: signing up, logging in and out, and roles. Get it with: kurz install accounts
+# It needs a Kurz newer than 0.0.21.
+#
+#     members := open_accounts("app.db")
+#     "POST /login" = request => members.log_in(request)
+#     "GET /private" = request => page("Hello {escape_html(members.need(request).name)}")
+
+model Account:
+    name: text
+    password: text      # as hash_password keeps it, never the password itself
+    role: text = ""
+    since: Time
+
+# A browser that is logged in. Only a fingerprint of its key is kept, so that a copy of the file lets nobody in.
+model AccountSession:
+    key: text
+    account: int
+    until: Time
+
+# A wrong password, to stop those who guess
+model AccountMiss:
+    name: text
+    address: text
+    at: Time
+
+# Any password against this takes as long as one against a real account, so that nobody can find out which names exist
+accounts_nobody :: "pbkdf2_sha256$600000$c29tZXNhbHRzb21lc2FsdA==$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+
+# file: where the accounts are kept, which can be the same as for your own tables. days: how long a login lasts.
+open_accounts(file: text, days = 30) =
+    members := Accounts(days, table(file, Account), table(file, AccountSession), table(file, AccountMiss))
+    members.all.unique("name")
+    members.sessions.unique("key")
+    members.misses.index("name")
+    members
+
+# all is the table of accounts: members.all.where("role = 'admin'"), members.all.save(account)
+model Accounts(days: int, all, sessions, misses):
+    # A new account: members.add("Ana", "a long password", role = "admin")
+    add(name: text, password: text, role = ""): Account =
+        name = name.trim()
+        if not name or name.length > 100: fail(422, "a name has 1 to 100 letters")
+        if password.length < 8: fail(422, "a password needs at least 8 letters")
+        if password.length > 1000: fail(422, "this password is too long")
+        if all.count("lower(name) = lower(?)", name) > 0: fail(409, "this name is taken")
+        account := Account(name, hash_password(password), role, now("UTC"))
+        account.id = all.add(account)
+        account
+
+    # For a form with the fields name and password. The browser is logged in at once and goes on to the address next.
+    sign_up(request: Request, next = "/") =
+        account := add(request.form.get("name", ""), request.form.get("password", ""))
+        remember(account, redirect(next))
+
+    log_in(request: Request, next = "/") =
+        account := check_login(request.form.get("name", ""), request.form.get("password", ""), request.address)
+        remember(account, redirect(next))
+
+    log_out(request: Request, next = "/") =
+        sessions.run("delete from AccountSession where key = ?", sha256(request.cookies.get("session", "")))
+        redirect(next).cookie("session", "", 0)
+
+    # The account of who asks, or nothing
+    visitor(request: Request): Account or nothing =
+        key := request.cookies.get("session", "")
+        if not key: return nothing
+        found := sessions.where("key = ? and until > ?", sha256(key), now("UTC"))
+        if not found or not all.has(found[0].account): return nothing
+        all.get(found[0].account)
+
+    # The same for a page that needs a login: without one it stops with 401, and with another role with 403
+    need(request: Request, role = ""): Account =
+        account := visitor(request)
+        if account == nothing: fail(401, "log in first")
+        if role and account.role != role: fail(403, "this is not for you")
+        account
+
+    # Changes the password, and logs out every browser of this account
+    change_password(account: Account, old: text, new: text) =
+        if not check_password(old, account.password): fail(401, "the old password is wrong")
+        if new.length < 8 or new.length > 1000: fail(422, "a password needs at least 8 letters")
+        account.password = hash_password(new)
+        all.save(account)
+        sessions.run("delete from AccountSession where account = ?", account.id)
+
+    # The account for this name and password. After 5 wrong ones in 15 minutes it waits, and also after 50 from one
+    # address or 100 for one name.
+    check_login(name: text, password: text, address: text): Account =
+        name = name.trim().lower()
+        recent := now("UTC").add_minutes(-15)
+        misses.run("delete from AccountMiss where at < ?", recent)
+        if misses.count("name = ? and address = ?", name, address) >= 5 or misses.count("address = ?", address) >= 50 or misses.count("name = ?", name) >= 100:
+            fail(429, "too many wrong passwords; try again in 15 minutes")
+        found := all.where("lower(name) = ?", name)
+        right := check_password(password[..<1001], if found: found[0].password else: accounts_nobody)
+        if not found or not right:
+            misses.add(AccountMiss(name, address, now("UTC")))
+            fail(401, "wrong name or password")
+        misses.run("delete from AccountMiss where name = ? and address = ?", name, address)
+        found[0]
+
+    # Logs the browser in that gets this answer
+    remember(account: Account, answer: Response): Response =
+        key := secret()
+        sessions.run("delete from AccountSession where until < ?", now("UTC"))
+        sessions.add(AccountSession(sha256(key), account.id, now("UTC").add_days(days)))
+        answer.cookie("session", key, days)
+
+test "signing up, logging in and out":
+    members := open_accounts(":memory:")
+    ana := members.add(" Ana ", "a long password", "admin")
+    check(ana.name == "Ana" and ana.id == 1 and not ana.password.has("long"))
+    asked := Request("POST", "/login", "", {}, {}, {}, form = {name = "ana", password = "a long password"}, address = "1.2.3.4")
+    cookie := members.log_in(asked, "/home").headers["Set-Cookie"]
+    key := cookie.after("session=").before(";")
+    check(key.length > 30 and cookie.has("HttpOnly") and members.sessions.count("key = ?", key) == 0)
+    inside := Request("GET", "/", "", {}, {}, {}, cookies = {session = key})
+    check(members.need(inside, "admin").name == "Ana")
+    check((try: members.need(inside, "cook").name catch problem: problem) == "this is not for you")
+    members.log_out(inside)
+    check(members.visitor(inside) == nothing)
+    check((try: members.need(inside).name catch problem: problem) == "log in first")
+
+test "names and passwords that cannot be":
+    members := open_accounts(":memory:")
+    members.add("Bo", "a long password")
+    for (name, password, why) in [("BO", "another password", "this name is taken"), ("", "a long password", "a name has"), ("Cy", "short", "a password needs")]:
+        check((try: members.add(name, password).name catch problem: problem).starts_with(why))
+
+test "guessing is stopped":
+    members := open_accounts(":memory:")
+    members.add("Bo", "a long password")
+    for i in 1..5: members.misses.add(AccountMiss("bo", "1.1.1.1", now("UTC")))
+    guess(password, address) = try: members.check_login("Bo", password, address).name catch problem: problem
+    check(guess("a long password", "1.1.1.1").starts_with("too many"))
+    check(guess("wrong password", "2.2.2.2") == "wrong name or password")
+    check(guess("a long password", "2.2.2.2") == "Bo" and members.misses.count("address = '2.2.2.2'") == 0)
+    members.misses.run("update AccountMiss set at = ?", now("UTC").add_minutes(-16))
+    check(guess("a long password", "1.1.1.1") == "Bo")
+
+test "a new password ends every login":
+    members := open_accounts(":memory:")
+    bo := members.add("Bo", "a long password")
+    key := members.remember(bo, redirect("/")).headers["Set-Cookie"].after("session=").before(";")
+    asked := Request("GET", "/", "", {}, {}, {}, cookies = {session = key})
+    check(members.visitor(asked) != nothing)
+    members.change_password(bo, "a long password", "a longer password")
+    check(members.visitor(asked) == nothing and check_password("a longer password", members.all.get(1).password))
+
+test "a login ends after its days":
+    members := open_accounts(":memory:")
+    key := members.remember(members.add("Bo", "a long password"), redirect("/")).headers["Set-Cookie"].after("session=").before(";")
+    members.sessions.run("update AccountSession set until = ?", now("UTC").add_days(-1))
+    check(members.visitor(Request("GET", "/", "", {}, {}, {}, cookies = {session = key})) == nothing)

@@ -8,7 +8,8 @@ live_page(title: text, body: text, address = "", head = "") =
     page("<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{escape_html(title)}</title>{head}</head>\n<body{listens}>\n{body}\n{live_script()}\n</body></html>")
 
 # Only the script, for a page that you write yourself: put it at the end of the body
-live_script() = """<script>
+live_script() = """<style>[data-sort] [data-handle] \{ cursor: grab; touch-action: none }</style>
+<script>
 (() => \{
     const find = id => document.getElementById(id)
     // Puts pieces of HTML where they belong: each replaces what has the same id, data-add="list" adds it at the end of
@@ -78,6 +79,8 @@ live_script() = """<script>
         }
     }
     document.addEventListener("submit", event => \{
+        const sure = event.target.dataset.confirm
+        if (sure && !confirm(sure)) return event.preventDefault()
         if (!("live" in event.target.dataset)) return
         event.preventDefault()
         send(event.target, event.submitter)
@@ -88,6 +91,69 @@ live_script() = """<script>
         if (!form || form.dataset.live != "typing") return
         clearTimeout(typing)
         typing = setTimeout(() => send(form), 200)
+    })
+    // Lists whose items can be dragged, also to another such list: <ul data-sort="/order">. The address gets the id of the
+    // item that moved and the new order of the list. Alt and an arrow key do the same.
+    const row_of = place => \{
+        const list = place.closest && place.closest("[data-sort]")
+        return list && [...list.children].find(x => x.contains(place))
+    }
+    const moved = async (row, list, before) => \{
+        const words = new URLSearchParams(\{moved: row.id, order: [...list.children].map(x => x.id).join(",")})
+        const undo = text => \{ before.list.insertBefore(row, before.next); alert(text) }
+        try \{
+            const answer = await fetch(list.dataset.sort, \{method: "POST", body: words})
+            const text = await answer.text()
+            if (!answer.ok) undo(text)
+            else if ((answer.headers.get("content-type") || "").startsWith("text/html")) apply(text)
+        } catch (e) \{ undo("The server cannot be reached") }
+    }
+    let drag
+    document.addEventListener("pointerdown", event => \{
+        // on a phone only from a part with data-handle, because a finger on the rest scrolls the page
+        if (event.pointerType == "touch" && !event.target.closest("[data-handle]")) return
+        const row = event.button == 0 && !event.target.closest("a, button, input, select, textarea, label") && row_of(event.target)
+        if (row) drag = \{row, x: event.clientX, y: event.clientY, list: row.parentNode, next: row.nextSibling, started: false}
+    })
+    document.addEventListener("pointermove", event => \{
+        if (!drag) return
+        const row = drag.row
+        if (!drag.started) \{
+            if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return
+            drag.started = true
+            row.style.opacity = "0.5"
+        }
+        event.preventDefault()
+        const under = document.elementFromPoint(event.clientX, event.clientY), list = under && under.closest("[data-sort]")
+        if (!list) return
+        const other = row_of(under)
+        if (!other) \{ if (list != row.parentNode) list.append(row) }
+        else if (other != row) \{
+            const box = other.getBoundingClientRect()
+            list.insertBefore(row, event.clientY < box.top + box.height / 2 ? other : other.nextSibling)
+        }
+    })
+    const drop = event => \{
+        const was = drag
+        drag = null
+        if (!was || !was.started) return
+        was.row.style.opacity = ""
+        if (event.type == "pointercancel") return was.list.insertBefore(was.row, was.next)
+        if (was.row.parentNode != was.list || was.row.nextSibling != was.next) moved(was.row, was.row.parentNode, was)
+    }
+    document.addEventListener("pointerup", drop)
+    document.addEventListener("pointercancel", drop)
+    document.addEventListener("selectstart", event => \{ if (drag) event.preventDefault() })
+    document.addEventListener("keydown", event => \{
+        const up = event.key == "ArrowUp"
+        const row = event.altKey && (up || event.key == "ArrowDown") && row_of(event.target)
+        const other = row && (up ? row.previousElementSibling : row.nextElementSibling)
+        if (!other) return
+        event.preventDefault()
+        const before = \{list: row.parentNode, next: row.nextSibling}
+        before.list.insertBefore(row, up ? other : other.nextSibling)
+        event.target.focus()
+        moved(row, before.list, before)
     })
     // Listens only while the page is seen: browsers allow few connections at once. Each time it starts, the page also
     // catches up with what it missed.

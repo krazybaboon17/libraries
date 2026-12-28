@@ -1,0 +1,30 @@
+# A small shop with a menu, a form, a table and charts. Run it from this folder with: kurz run example.kurz
+# Then open http://localhost:8000
+use "pages.kurz"
+
+MENU :: {"Shop" = "/", "Sales" = "/sales"}
+
+names := ["Tea", "Cake", "Milk"]
+prices := [2.5, 4.0, 1.25]
+
+shop(request) =
+    rows := (0..<names.length).map(i => [names[i], "{prices[i]:.2f}"])
+    fields := field("Name", "name") + field("Price", "price", kind = "number") + choice("Size", "size", ["small", "large"])
+    styled_page("Shop", side_by_side([card("What we have", data_table(["Name", "Price"], rows)), card("Something new", page_form("/add", fields, "Add"))]), MENU)
+
+add(request) =
+    if not request.form.get("name", ""): fail(422, "What is its name?")
+    names.add("{request.form.name} ({request.form.get("size", "small")})")
+    prices.add(float(request.form.get("price", "0")))
+    redirect("/")
+
+sales(request) =
+    numbers := side_by_side([big_number("Products", "{names.length}"), big_number("Sold today", "31")])
+    charts := card("Sold", bar_chart(["Tea", "Cake", "Milk"], [14.0, 9.0, 8.0])) + card("This week", line_chart("Pieces a day", [12.0, 18.0, 9.0, 22.0, 31.0]))
+    styled_page("Shop", numbers + note("The best day of the week", "good") + charts, MENU)
+
+serve(8000, {
+    "GET /" = shop
+    "POST /add" = add
+    "GET /sales" = sales
+})

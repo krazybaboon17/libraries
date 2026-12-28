@@ -1,0 +1,24 @@
+# A site with accounts. Run it from this folder with: kurz run example.kurz, then open http://localhost:8000
+use "accounts.kurz"
+
+members := open_accounts("example.db")
+
+form(address, button) = """<form method="post" action="{address}">
+<input name="name" placeholder="Name"> <input name="password" type="password" placeholder="Password"> <button>{button}</button></form>"""
+
+home(request) =
+    account := members.visitor(request)
+    if account == nothing: return page("<h1>Welcome</h1>{form("/login", "Log in")}{form("/signup", "Sign up")}")
+    page("<h1>Hello {escape_html(account.name)}</h1><a href=\"/private\">Your page</a><form method=\"post\" action=\"/logout\"><button>Log out</button></form>")
+
+private(request) =
+    account := members.need(request)
+    page("Only you see this, {escape_html(account.name)}. You are here since {account.since.date()}.")
+
+serve(8000, {
+    "GET /" = home
+    "GET /private" = private
+    "POST /signup" = request => members.sign_up(request)
+    "POST /login" = request => members.log_in(request)
+    "POST /logout" = request => members.log_out(request)
+})

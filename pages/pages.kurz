@@ -1,0 +1,136 @@
+# The look and the parts of web pages: a menu, cards, forms, tables and charts, for light and dark screens and for
+# phones. Get it with: kurz install pages
+# Each part is text with HTML. What you give it, such as a name from a user, is made safe by itself; only the inputs
+# called html are taken as they are, because they hold other parts.
+
+# A whole page as the answer: styled_page("Shop", card("Tea", "<p>2.50</p>"), {"Shop" = "/", "Orders" = "/orders"})
+styled_page(title: text, html: text, menu: {text: text} = {}) =
+    page("<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{escape_html(title)}</title>{page_style()}</head>\n<body>{page_frame(title, html, menu)}</body></html>")
+
+# Only what is inside the page, for the package live: live_page("Shop", page_frame("Shop", html, menu), "/news", page_style())
+page_frame(title: text, html: text, menu: {text: text} = {}) =
+    links := menu.keys().map(name => page_link(name, menu[name])).join("")
+    "<header><strong>{escape_html(title)}</strong><nav>{links}</nav></header>\n<main>{html}</main>"
+
+# Only http, https, mailto and addresses of this site, because javascript: in a link would run in the page
+page_link(name: text, address: text) = "<a href=\"{escape_html(page_address(address))}\">{escape_html(name)}</a>"
+
+page_address(address: text) =
+    start := address.trim().lower()
+    is_safe := ["/", "#", "?", "http://", "https://", "mailto:"].any(x => start.starts_with(x)) or not start.has(":")
+    if is_safe: address else: "#"
+
+card(title: text, html: text) = "<section class=\"card\"><h2>{escape_html(title)}</h2>{html}</section>"
+
+# Parts beside each other, and below each other on a phone
+side_by_side(html: [text]) = "<div class=\"side\">{html.map(x => "<div>{x}</div>").join("")}</div>"
+
+# A number that matters: big_number("Sold today", "31")
+big_number(label: text, value: text) = "<div class=\"card number\"><span>{escape_html(label)}</span><b>{escape_html(value)}</b></div>"
+
+# kind: "", "good" or "bad"
+note(words: text, kind = "") = "<p class=\"note {escape_html(kind)}\" role=\"status\">{escape_html(words)}</p>"
+
+# data_table(["Name", "Price"], [["Tea", "2.50"], ["Cake", "4.00"]]). links has an address for the first cell of each row.
+data_table(names: [text], rows: [[text]], links: [text] = []) =
+    cell(row, i) = if i == 0 and row < links.length: page_link(rows[row][0], links[row]) else: escape_html(rows[row][i])
+    line(row) = "<tr>{(0..<rows[row].length).map(i => "<td>{cell(row, i)}</td>").join("")}</tr>"
+    head := names.map(x => "<th>{escape_html(x)}</th>").join("")
+    "<div class=\"wide\"><table><thead><tr>{head}</tr></thead><tbody>{(0..<rows.length).map(row => line(row)).join("")}</tbody></table></div>"
+
+# A form that is sent to one of your routes: page_form("/say", field("Name", "name"), "Send"). With live = true the package
+# live sends it without loading the page again. A failure then shows in the form.
+page_form(address: text, html: text, button = "Save", live = false) =
+    "<form method=\"post\" action=\"{escape_html(page_address(address))}\"{if live: " data-live" else: ""}>{html}<p class=\"note bad\" data-problem></p><button>{escape_html(button)}</button></form>"
+
+# kind: "text", "password", "email", "number", "date", "file" and what else HTML has, or "long" for several lines
+field(label: text, name: text, value = "", kind = "text") =
+    id := escape_html("field_{name}")
+    shown := escape_html(value)
+    input := if kind == "long": "<textarea id=\"{id}\" name=\"{escape_html(name)}\" rows=\"4\">\n{shown}</textarea>" else: "<input id=\"{id}\" name=\"{escape_html(name)}\" type=\"{escape_html(kind)}\" value=\"{shown}\"{if kind == "number": " step=\"any\"" else: ""}>"
+    "<label for=\"{id}\">{escape_html(label)}</label>{input}"
+
+# One of several: choice("Size", "size", ["small", "large"], "large")
+choice(label: text, name: text, options: [text], value = "") =
+    id := escape_html("field_{name}")
+    all := options.map(x => "<option{if x == value: " selected" else: ""}>{escape_html(x)}</option>").join("")
+    "<label for=\"{id}\">{escape_html(label)}</label><select id=\"{id}\" name=\"{escape_html(name)}\">{all}</select>"
+
+# Bars from left to right, each with its name and number: bar_chart(["Tea", "Cake"], [12.0, 7.5])
+bar_chart(names: [text], values: [float]) =
+    if names.length != values.length: fail("bar_chart needs a name for each of the {values.length} values, but got {names.length}")
+    most := if values: max(values.max(), 0.0) else: 0.0
+    part(x) = if most > 0: max(x, 0.0) / most * 100 else: 0.0
+    lines := (0..<names.length).map(i => "<div><span>{escape_html(names[i])}</span><i style=\"width:{part(values[i]):.1f}%\"></i><b>{page_number(values[i])}</b></div>")
+    "<div class=\"bars\">{lines.join("")}</div>"
+
+# A line that goes up and down, such as the sales of each day. label says what it shows.
+line_chart(label: text, values: [float]) =
+    if values.length < 2: fail("line_chart needs at least 2 values, but got {values.length}")
+    low := min(values.min(), 0.0)
+    high := values.max()
+    range := if high > low: high - low else: 1.0
+    points := (0..<values.length).map(i => "{i * 600.0 / (values.length - 1):.1f},{190 - (values[i] - low) / range * 180:.1f}").join(" ")
+    "<figure><svg viewBox=\"-4 0 608 200\" role=\"img\" aria-label=\"{escape_html(label)}\"><polyline points=\"{points}\"/></svg><figcaption>{escape_html(label)}: from {page_number(values[0])} to {page_number(values[-1])}, at most {page_number(high)}</figcaption></figure>"
+
+page_number(x: float) =
+    short := "{x:.2f}"
+    if short.ends_with(".00"): short[..-4] else: short
+
+page_style() = """<style>
+:root \{ color-scheme: light dark; --back: #f6f6f4; --card: #fff; --ink: #1c1c1a; --soft: #64645f; --line: #dededa; --main: #2457c5; --on: #fff; --bad: #b3261e; --good: #1b6e3c }
+@media (prefers-color-scheme: dark) \{ :root \{ --back: #161615; --card: #20201f; --ink: #ececea; --soft: #a3a39d; --line: #3a3a37; --main: #8ab0ff; --on: #10131c; --bad: #ff9d94; --good: #7fd6a0 } }
+* \{ box-sizing: border-box }
+body \{ margin: 0; background: var(--back); color: var(--ink); font: 16px/1.5 system-ui, sans-serif }
+header \{ display: flex; flex-wrap: wrap; gap: 4px 24px; align-items: center; padding: 12px 20px; background: var(--card); border-bottom: 1px solid var(--line) }
+nav \{ display: flex; flex-wrap: wrap; gap: 4px 16px }
+a \{ color: var(--main) }
+main \{ max-width: 960px; margin: 0 auto; padding: 20px }
+h1, h2 \{ line-height: 1.2; margin: 0 0 12px }
+h2 \{ font-size: 1.15rem }
+.card \{ background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin: 0 0 16px }
+.side \{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 0 16px }
+.number span \{ display: block; color: var(--soft) }
+.number b \{ font-size: 2rem; line-height: 1.2 }
+.note \{ border-left: 4px solid var(--main); padding: 6px 12px; margin: 0 0 16px }
+.note:empty \{ display: none }
+.note.bad \{ border-color: var(--bad); color: var(--bad) }
+.note.good \{ border-color: var(--good); color: var(--good) }
+.wide \{ overflow-x: auto }
+table \{ border-collapse: collapse; width: 100% }
+th, td \{ text-align: left; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line) }
+th \{ color: var(--soft); font-weight: 600 }
+form \{ margin: 0 0 16px }
+label \{ display: block; font-weight: 600; margin: 0 0 4px }
+input, select, textarea, button \{ font: inherit; color: inherit }
+input, select, textarea \{ width: 100%; padding: 8px 10px; margin: 0 0 14px; background: var(--back); border: 1px solid var(--soft); border-radius: 6px }
+input[type=checkbox], input[type=radio] \{ width: auto }
+button \{ padding: 8px 18px; background: var(--main); color: var(--on); border: 0; border-radius: 6px; font-weight: 600; cursor: pointer }
+:focus-visible \{ outline: 3px solid var(--main); outline-offset: 2px }
+.bars div \{ display: grid; grid-template-columns: minmax(70px, 25%) 1fr auto; gap: 12px; align-items: center; padding: 4px 0 }
+.bars i \{ height: 18px; min-width: 2px; background: var(--main); border-radius: 0 4px 4px 0 }
+.bars span \{ overflow-wrap: anywhere }
+figure \{ margin: 0 }
+svg polyline \{ fill: none; stroke: var(--main); stroke-width: 3; stroke-linejoin: round }
+figcaption \{ color: var(--soft) }
+</style>"""
+
+test "text from users stays text":
+    bad := "<b>\"x\"</b>"
+    parts := [card(bad, ""), note(bad), field(bad, "a", bad), field("a", "a", bad, "long"), choice("a", "a", [bad], bad), big_number(bad, bad), data_table([bad], [[bad]]), bar_chart([bad], [1.0]), line_chart(bad, [1.0, 2.0]), page_link(bad, "/{bad}"), page_form("/{bad}", "", bad)]
+    for part in parts: check(not part.has("<b>\"") and part.has("&lt;b&gt;"), part)
+
+test "links cannot run scripts":
+    check(page_link("x", " JavaScript:alert(1)") == "<a href=\"#\">x</a>")
+    check(page_link("x", "/a?b=c:d") == "<a href=\"/a?b=c:d\">x</a>" and page_link("x", "https://x.org").has("https://x.org"))
+
+test "charts":
+    check(bar_chart(["a", "b"], [2.0, 1.0]).has("width:50.0%") and bar_chart(["a"], [0.0]).has("width:0.0%"))
+    check(line_chart("Sales", [0.0, 5.0, 10.0]).has("0.0,190.0 300.0,100.0 600.0,10.0"))
+    check(line_chart("Same", [0.0, 0.0]).has("at most 0") and page_number(2.5) == "2.50" and page_number(3) == "3")
+
+test "tables, forms and the page":
+    check(data_table(["Name", "Price"], [["Tea", "2"]], ["/1"]).has("<td><a href=\"/1\">Tea</a></td><td>2</td>"))
+    check(choice("Size", "size", ["s", "l"], "l").has("<option>s</option><option selected>l</option>"))
+    check(page_form("/a", "", live = true).has("data-live>") and not page_form("/a", "").has("data-live"))
+    check(styled_page("Shop", "x", {"Home" = "/"}).text.has("<nav><a href=\"/\">Home</a></nav>"))

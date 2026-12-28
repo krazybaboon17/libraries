@@ -56,6 +56,18 @@ What you publish, and what a form gets as its answer (`page(html)`), is one or m
 | `<form action="/say" method="post" data-live>` | Is sent without loading the page again, and emptied when it worked. If your function calls `fail(422, "why")`, the reason is shown in the form's `<p data-problem></p>`. `redirect(address)` opens that page |
 | `<form action="/search" data-live="typing">` | Is sent while someone types, for a search |
 
+A form with `data-confirm="Remove it?"` asks first, also without `data-live`.
+
+## Drag and drop
+
+```html
+<ul id="todo" data-sort="/move/todo">
+<li id="task1" tabindex="0"><span data-handle>::</span> Buy tea</li>
+</ul>
+```
+
+The items of a list with `data-sort` can be dragged, also to another such list. The address gets a form with `moved`, the id of the item, and `order`, the ids of the whole list with commas between them. If your function fails, the item goes back and the reason is shown. On a phone an item is dragged by its part with `data-handle`, because a finger on the rest scrolls the page. With `tabindex="0"`, Alt and an arrow key move it too. The [team board](https://github.com/kurz-lang/examples/tree/main/team_board) does all this.
+
 ## Good to know
 
 - Put text from users into a page only with `escape_html(text)`, also in what you publish.
