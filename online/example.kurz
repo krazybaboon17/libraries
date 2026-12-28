@@ -1,0 +1,25 @@
+# A chat with a host and players: kurz run packages/online/example.kurz, and in another terminal or on another computer
+# kurz run packages/online/example.kurz 192.168.1.5 "Hello!"
+use online
+
+given := arguments()
+if given.length == 0:
+    host := host_online()
+    print("Others can join {own_address()}")
+    while true:
+        for event in host.events():
+            print("{event.from} {event.kind} {event.words}")
+            if event.kind == "message": host.send("{event.from} says {event.words}")
+        wait(0.01)
+
+friend := join_online(given[0])
+wait_to_join := seconds() + 5
+while not friend.players and seconds() < wait_to_join:
+    if friend.events().any(it.kind == "left"): exit("nobody is a host at {given[0]}")
+    wait(0.01)
+friend.send(if given.length > 1: given[1] else: "Hello!")
+until := seconds() + 5
+while seconds() < until:
+    for event in friend.events(): print(event.kind, event.words)
+    wait(0.01)
+friend.close()
