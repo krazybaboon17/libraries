@@ -18,6 +18,7 @@ static int mouse_x, mouse_y;
 static bool is_mouse_held;             /* it is hidden and stays in the window, and only how far it moves counts */
 static int moved_x, moved_y;
 static double last_time, frame_time;
+static int open_count;
 static bool (*show_with)(void);       /* of the package space, which shows the picture with the graphics card */
 
 /* The keys that are down, by name, and those that went down since the last picture */
@@ -551,6 +552,7 @@ const char *kurz_window_open(const char *title, int64_t w, int64_t h, int64_t ti
     memset(sticks, 0, sizeof sticks);
     const char *problem = is_test ? "" : system_open(title);
     is_open = !*problem;
+    open_count++;
     last_time = 0;
     return problem;
 }
@@ -730,7 +732,8 @@ void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left,
     }
 }
 
-/* For other packages: the picture, and what the system calls the window */
+/* For other packages: the picture, and how many windows were opened, as a system can give a new one the name of an old */
+int kurz_window_count(void) { return open_count; }
 uint32_t *kurz_window_picture(int *w, int *h, int *times, bool *in_test) {
     *w = width, *h = height, *times = scale, *in_test = is_test;
     return is_open ? pixels : NULL;
