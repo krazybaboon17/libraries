@@ -57,20 +57,24 @@ static void *gl_function(HMODULE library, void *(WINAPI *find)(const char *), co
     return found;
 }
 
+static void close_context(void) {
+    HMODULE library = GetModuleHandleA("opengl32.dll");
+    BOOL (WINAPI *make)(HDC, HGLRC) = (BOOL (WINAPI *)(HDC, HGLRC))(void *)GetProcAddress(library, "wglMakeCurrent");
+    BOOL (WINAPI *drop)(HGLRC) = (BOOL (WINAPI *)(HGLRC))(void *)GetProcAddress(library, "wglDeleteContext");
+    make(NULL, NULL);
+    drop(gpu_context);
+    gpu_context = NULL;
+}
+
 static bool open_context(void) {
     static HMODULE library;
     if (!library) library = LoadLibraryA("opengl32.dll");
     if (!library) return false;
     HGLRC (WINAPI *create)(HDC) = (HGLRC (WINAPI *)(HDC))(void *)GetProcAddress(library, "wglCreateContext");
     BOOL (WINAPI *make)(HDC, HGLRC) = (BOOL (WINAPI *)(HDC, HGLRC))(void *)GetProcAddress(library, "wglMakeCurrent");
-    BOOL (WINAPI *drop)(HGLRC) = (BOOL (WINAPI *)(HGLRC))(void *)GetProcAddress(library, "wglDeleteContext");
     void *(WINAPI *find)(const char *) = (void *(WINAPI *)(const char *))(void *)GetProcAddress(library, "wglGetProcAddress");
-    if (!create || !make || !drop || !find) return false;
-    if (gpu_context) {                                      /* that of a window that is closed */
-        make(NULL, NULL);
-        drop(gpu_context);
-        gpu_context = NULL;
-    }
+    if (!create || !make || !find) return false;
+    if (gpu_context) close_context();                       /* older versions of the package window do not say that they close it */
     gpu_place = GetDC(gpu.window);
     PIXELFORMATDESCRIPTOR wish = {0};
     wish.nSize = sizeof wish;
@@ -91,7 +95,7 @@ static bool open_context(void) {
 static void show_buffer(void) { SwapBuffers(gpu_place); }
 #else
 /* Linux: what is needed of GLX, declared here so that its headers are not needed */
-static void *gpu_display;
+static void *gpu_display, *gpu_context;
 static void (*glx_swap)(void *, unsigned long);
 
 extern unsigned long XVisualIDFromVisual(void *);
@@ -122,9 +126,9 @@ static bool open_context(void) {
     config(gpu_display, found, 1, &can);
     config(gpu_display, found, 5, &two);
     config(gpu_display, found, 12, &deep);
-    void *context = can && two && deep >= 16 ? create(gpu_display, found, NULL, 1) : NULL;
+    gpu_context = can && two && deep >= 16 ? create(gpu_display, found, NULL, 1) : NULL;
     XFree(found);
-    if (!context || !make(gpu_display, (unsigned long)(uintptr_t)gpu.window, context)) return false;
+    if (!gpu_context || !make(gpu_display, (unsigned long)(uintptr_t)gpu.window, gpu_context)) return false;
 #define F(result, name, inputs) *(void **)&gl##name = find("gl" #name);
     GL_FUNCTIONS
     F(void, GenerateMipmap, (unsigned))
@@ -134,6 +138,16 @@ static bool open_context(void) {
     return true;
 }
 static void show_buffer(void) { glx_swap(gpu_display, (unsigned long)(uintptr_t)gpu.window); }
+
+/* The window closes its display. A context that is still in use would use it again when the next one starts. */
+static void close_context(void) {
+    void *library = dlopen("libGL.so.1", RTLD_NOW | RTLD_GLOBAL);
+    int (*make)(void *, unsigned long, void *) = (int (*)(void *, unsigned long, void *))dlsym(library, "glXMakeCurrent");
+    void (*drop)(void *, void *) = (void (*)(void *, void *))dlsym(library, "glXDestroyContext");
+    make(gpu_display, 0, NULL);
+    if (drop) drop(gpu_display, gpu_context);
+    gpu_context = NULL;
+}
 #endif
 
 /* Windows has one name for a window, and Linux two: the display and the window */
@@ -218,6 +232,13 @@ static bool draw_flat(void) {
 }
 
 static bool gpu_show(void) {
+    int width, height, scale;
+    bool is_test;
+    if (gpu.is_open && !kurz_window_picture(&width, &height, &scale, &is_test)) {
+        close_context();                                    /* the window is about to close */
+        gpu.is_open = false;
+        return false;
+    }
     if (!draw_flat()) return false;
     show_buffer();
     return true;
@@ -279,7 +300,7 @@ static bool gpu_start(int width, int height, int scale) {
 }
 
 static void gpu_forget(Shape *shape) {
-    if (shape->buffer) glDeleteBuffers(1, &shape->buffer);
+    if (shape->buffer && gpu.is_open && kurz_window_count() == gpu.number) glDeleteBuffers(1, &shape->buffer);
 }
 
 static void gpu_draw(Shape *shape, Picture *picture, float middle[3], float both[3][3], float m[3][3], bool is_flat) {

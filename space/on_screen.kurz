@@ -27,7 +27,7 @@ colors(on_card: bool): [int] =
 
 one := colors(false)
 if one.unique().length < 30: exit("almost nothing was drawn")
-for time in 1..3:
+for time in 1..6:
     two := colors(true)
     different := 0
     for i in 0..<one.length:
