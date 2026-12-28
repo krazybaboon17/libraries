@@ -21,6 +21,8 @@ static int moved_x, moved_y;
 static double last_time, frame_time;
 static int open_count;
 static bool (*show_with)(void);       /* of the package space, which shows the picture with the graphics card */
+static bool is_on_card;               /* the card shows the picture, see card.h */
+static void card_show(void);
 
 /* The keys that are down, by name, and those that went down since the last picture */
 #define MOST_KEYS 48
@@ -94,7 +96,7 @@ static LRESULT CALLBACK on_event(HWND place, UINT kind, WPARAM first, LPARAM sec
     case WM_PAINT: {
         PAINTSTRUCT paint;
         HDC screen = BeginPaint(place, &paint);
-        if (show_with) {
+        if (show_with || is_on_card) {
             EndPaint(place, &paint);
             return 0;
         }
@@ -151,7 +153,8 @@ static const char *system_open(const char *title) {
 }
 
 static void system_show(void) {
-    if (!show_with || !show_with()) InvalidateRect(window, NULL, FALSE);
+    if (is_on_card) card_show();
+    else if (!show_with || !show_with()) InvalidateRect(window, NULL, FALSE);
     MSG event;
     while (PeekMessageW(&event, NULL, 0, 0, PM_REMOVE)) {
         TranslateMessage(&event);
@@ -457,7 +460,8 @@ static const char *key_name(XKeyEvent *event) {
 }
 
 static void system_show(void) {
-    if (!show_with || !show_with()) {
+    if (is_on_card) card_show();
+    else if (!show_with || !show_with()) {
         enlarge();
         XPutImage(display, window, pen, image, 0, 0, 0, 0, (unsigned int)(width * scale), (unsigned int)(height * scale));
     }
@@ -516,6 +520,23 @@ void *kurz_window_system(int part) { return part ? (void *)(uintptr_t)window : d
 #endif
 
 #include "pad.h"
+#include "card.h"
+
+/* A scene that draws more than 3 million pixels of pictures each time, for 20 pictures, takes the processor 5 ms or more.
+   Then the graphics card draws. */
+static int64_t work;
+static int heavy_count, sent_count;
+static bool card_failed;
+static void count_work(void) {
+    heavy_count = work > 3000000 ? heavy_count + 1 : 0;
+    /* Pictures that change each time, as in an emulator, take longer to send to the card than to draw here */
+    sent_count = card_sent > 1000000 ? sent_count + 1 : 0;
+    work = card_sent = 0;
+    if (is_on_card && sent_count == 20 && card_wish == 0) card_read();
+    if (is_on_card || show_with || is_test || card_failed || card_wish < 0 || (card_wish == 0 && heavy_count < 20)) return;
+    is_on_card = card_start();
+    card_failed = !is_on_card;
+}
 
 void kurz_window_hold(bool wants) {
     if (!is_open || wants == is_mouse_held) return;
@@ -529,6 +550,9 @@ void kurz_window_close(void) {
     kurz_window_hold(false);
     bool was_open = is_open;
     is_open = false;
+    if (is_on_card) card_close();
+    is_on_card = card_failed = false;
+    work = card_sent = heavy_count = sent_count = 0;
     if (show_with) show_with();                          /* a last time: it sees that there is no picture, and lets go of the window */
     show_with = NULL;
     if (was_open && !is_test) system_close();
@@ -578,6 +602,7 @@ bool kurz_window_next(double each_second) {
     frame_time = last_time ? now - last_time : 1 / each_second;
     if (frame_time > 0.25) frame_time = 0.25;            /* after a pause, things do not jump */
     last_time = now;
+    count_work();
     system_show();
     if (is_mouse_held) system_moved();
     read_pad();
@@ -619,13 +644,21 @@ int64_t kurz_window_color(const char *text) {
 }
 
 static inline void put(int64_t x, int64_t y, int64_t color) {
-    if (x >= 0 && y >= 0 && x < width && y < height) pixels[y * width + x] = (uint32_t)color;
+    if (card_state == CARD_DRAWS) card_box(x, y, 1, 1, color);
+    else if (x >= 0 && y >= 0 && x < width && y < height) pixels[y * width + x] = (uint32_t)color;
 }
 
-int64_t kurz_window_get(int64_t x, int64_t y) { return is_open && x >= 0 && y >= 0 && x < width && y < height ? (int64_t)(pixels[y * width + x] & 0xffffff) : -1; }
+int64_t kurz_window_get(int64_t x, int64_t y) {
+    if (is_on_card) card_read();
+    return is_open && x >= 0 && y >= 0 && x < width && y < height ? (int64_t)(pixels[y * width + x] & 0xffffff) : -1;
+}
 
 void kurz_window_box(int64_t x, int64_t y, int64_t w, int64_t h, int64_t color) {
     if (!pixels) return;
+    if (card_state == CARD_DRAWS) {
+        card_box(x, y, w, h, color);
+        return;
+    }
     int64_t right = x + w > width ? width : x + w, bottom = y + h > height ? height : y + h;
     for (int64_t j = y < 0 ? 0 : y; j < bottom; j++)
         for (int64_t i = x < 0 ? 0 : x; i < right; i++) pixels[j * width + i] = (uint32_t)color;
@@ -640,9 +673,15 @@ void kurz_window_line(int64_t x1, int64_t y1, int64_t x2, int64_t y2, int64_t co
 
 void kurz_window_circle(int64_t x, int64_t y, int64_t radius, int64_t color) {
     if (!pixels) return;
-    for (int64_t j = y - radius < 0 ? 0 : y - radius; j <= y + radius && j < height; j++)
+    for (int64_t j = y - radius < 0 ? 0 : y - radius; j <= y + radius && j < height; j++) {
+        if (card_state == CARD_DRAWS) {
+            int64_t half = (int64_t)sqrt((double)(radius * radius + radius - (j - y) * (j - y)));
+            card_box(x - half, j, half * 2 + 1, 1, color);
+            continue;
+        }
         for (int64_t i = x - radius < 0 ? 0 : x - radius; i <= x + radius && i < width; i++)
             if ((i - x) * (i - x) + (j - y) * (j - y) <= radius * radius + radius) put(i, j, color);
+    }
 }
 
 /* The next letter of a text, and moves behind it */
@@ -680,8 +719,10 @@ void kurz_window_write(int64_t x, int64_t y, const char *text, int64_t color, in
         }
         const unsigned char *shape = shape_of(code);
         for (int row = 0; row < 8; row++)
-            for (int column = 0; column < 8; column++)
-                if (shape[row] >> column & 1) kurz_window_box(x + column * size, y + row * size, size, size, color);
+            for (int column = 0, wide = 1; column < 8; column += wide) {       /* dots beside each other are one box */
+                for (wide = 1; (shape[row] >> column & 1) && column + wide < 8 && (shape[row] >> (column + wide) & 1);) wide++;
+                if (shape[row] >> column & 1) kurz_window_box(x + column * size, y + row * size, size * wide, size, color);
+            }
         x += 8 * size;
     }
 }
@@ -751,6 +792,13 @@ void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left,
     int64_t first = left < 0 ? -left : 0, last = left + w * size > width ? width - left : w * size;    /* inside the picture */
     int64_t made = -1;                                     /* the row that is enlarged in wide_line */
     if (first >= last) return;
+    int64_t above = top < 0 ? 0 : top, below = top + h * size > height ? height : top + h * size;
+    if (below <= above) return;
+    if (card_state == CARD_DRAWS) {
+        card_picture(from, w, h, left, top, size);
+        return;
+    }
+    work += (last - first) * (below - above);
     for (int64_t y = top < 0 ? 0 : top; y < top + h * size && y < height; y++) {
         const uint8_t *row = from + (y - top) / size * w * 4;
         if (size == 1) {
@@ -774,7 +822,21 @@ void kurz_window_pixels(const uint8_t *from, int64_t w, int64_t h, int64_t left,
 /* For other packages: the picture, and how many windows were opened, as a system can give a new one the name of an old */
 int kurz_window_count(void) { return open_count; }
 uint32_t *kurz_window_picture(int *w, int *h, int *times, bool *in_test) {
+    if (is_on_card) {                                     /* the package space takes the card itself */
+        card_read();
+        card_close();
+        is_on_card = false;
+        card_failed = true;
+    }
     *w = width, *h = height, *times = scale, *in_test = is_test;
     return is_open ? pixels : NULL;
 }
 void kurz_window_show_with(bool (*show)(void)) { show_with = show; }
+
+/* For tests: 1 draws with the graphics card, -1 never does, and 0 is as usual. Whether the card draws now */
+bool kurz_window_card(int64_t wish) {
+    card_wish = (int)wish;
+    if (wish < 0 && is_on_card) card_read();
+    if (wish > 0 && is_open && !is_test && !is_on_card) count_work();
+    return card_state == CARD_DRAWS;
+}
