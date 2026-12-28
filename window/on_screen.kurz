@@ -38,8 +38,12 @@ colors(on_card: bool): [int] =
 
 one, two := colors(false), colors(true)
 if one.unique().length < 100: exit("almost nothing was drawn")
+# Each see-through layer can be rounded differently by 1 of 255, and up to 5 or so lie on each other here
+counts := [0] * 256
 for i in 0..<one.length:
-    for part in [0, 8, 16]:
-        if abs(((one[i] >> part) & 255) - ((two[i] >> part) & 255)) > 2: exit("pixel {i % 320}, {i // 320} is {two[i]} and not {one[i]}")
+    for part in [0, 8, 16]: counts[abs(((one[i] >> part) & 255) - ((two[i] >> part) & 255))] += 1
+for by, count in counts:
+    if by > 0 and count > 0: print("{count} of {one.length * 3} parts of colors differ by {by}")
+if counts[5..].sum() > 0 or counts[3..].sum() * 100 > one.length * 3: exit("the two pictures are not the same")
 print("the graphics card draws the same")
 print("done")
