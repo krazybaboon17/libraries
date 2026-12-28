@@ -1,0 +1,385 @@
+# 3D games and pictures: shapes, light, fog, an eye that walks around, and bodies that stop at walls.
+# x goes to the right, y up, and an eye that is not turned looks along -z. Angles are in degrees.
+use window
+use images
+
+use "space.c":
+    link windows "-lgdi32 -luser32"
+    link linux "-ldl -lX11"
+    kurz_space_shape(corners: [float], count: int, is_closed: bool): int
+    kurz_space_forget(shape: int)
+    kurz_space_picture(pixels: [byte], width: int, height: int): int
+    kurz_space_start(x: float, y: float, z: float, turn: float, tilt: float, roll: float, angle: float, sky: int, sun_x: float, sun_y: float, sun_z: float, shade: float, far: float, gpu: bool): text
+    kurz_space_uses_gpu(): bool
+    kurz_space_read(): bool
+    kurz_space_angle(up: float, right: float): float
+    kurz_space_draw(shape: int, picture: int, x: float, y: float, z: float, turn: float, tilt: float, roll: float, size: float, is_flat: bool)
+    kurz_space_seen(x: float, y: float, z: float, part: int): float
+
+# Where the player looks from. turn: 0 is along -z, 90 to the right. tilt: up is more than 0.
+model Eye:
+    x: float = 0
+    y: float = 0
+    z: float = 0
+    turn: float = 0
+    tilt: float = 0
+    roll: float = 0
+    angle: float = 70       # how much it sees, from top to bottom
+
+    # Steps in the direction it looks, on the ground: forward 1 is a step ahead, side 1 one to the right
+    walk(forward: float, side: float = 0) =
+        x += self.step_x(forward, side)
+        z += self.step_z(forward, side)
+
+    step_x(forward: float, side: float = 0): float = sin(turn * PI / 180) * forward + cos(turn * PI / 180) * side
+    step_z(forward: float, side: float = 0): float = sin(turn * PI / 180) * side - cos(turn * PI / 180) * forward
+
+    # Turns it, but not further than straight up or down
+    look(right: float, up: float = 0) =
+        turn += right - 360 * floor((turn + right) / 360)
+        tilt = max(-89.0, min(89.0, tilt + up))
+
+    # Turns it to a place
+    look_at(at_x: float, at_y: float, at_z: float) =
+        turn = kurz_space_angle(at_x - x, z - at_z)
+        tilt = kurz_space_angle(at_y - y, sqrt((at_x - x) * (at_x - x) + (at_z - z) * (at_z - z)))
+
+# Something made of triangles. A picture can be on it.
+model Shape3D:
+    number: int
+    picture = -1
+
+    # Puts a picture on it: wall.wear(open_image("bricks.png")). See-through places have holes.
+    wear(image: Image): Shape3D =
+        picture = kurz_space_picture(image.pixels, image.width, image.height)
+        self
+
+    # Frees its memory, if a game makes new shapes again and again
+    forget() = kurz_space_forget(number)
+
+# Collects triangles, to make a shape of your own, or one shape of many: far faster than drawing each
+model ShapeMaker:
+    corners: [float] = []
+    is_closed = true
+
+    # A triangle, with its corners against the clock when seen from outside
+    triangle(a: (float, float, float), b: (float, float, float), c: (float, float, float), color = "white") =
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) := a, b, c
+        ux, uy, uz := bx - ax, by - ay, bz - az
+        vx, vy, vz := cx - ax, cy - ay, cz - az
+        nx, ny, nz := uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+        long := max(0.000001, sqrt(nx * nx + ny * ny + nz * nz))
+        r, g, b_ := parts_of(color)
+        for (x, y, z, u, v) in [(ax, ay, az, 0.0, 1.0), (bx, by, bz, 1.0, 1.0), (cx, cy, cz, 1.0, 0.0)]: corners.add_all([x, y, z, nx / long, ny / long, nz / long, u, v, r, g, b_])
+
+    # A flat piece with four corners against the clock, on which a picture fits so many times
+    square(a: (float, float, float), b: (float, float, float), c: (float, float, float), d: (float, float, float), color = "white", across: float = 1, up: float = 1) =
+        first := corners.length
+        self.triangle(a, b, c, color)
+        self.triangle(a, c, d, color)
+        for i, (u, v) in [(0.0, up), (across, up), (across, 0.0), (0.0, up), (across, 0.0), (0.0, 0.0)]:
+            corners[first + i * 11 + 6] = u
+            corners[first + i * 11 + 7] = v
+
+    # A box with its middle here
+    box(x: float, y: float, z: float, width: float, height: float, depth: float, color = "white") =
+        l, r, b, t, f, n := x - width / 2, x + width / 2, y - height / 2, y + height / 2, z - depth / 2, z + depth / 2
+        self.square((l, b, n), (r, b, n), (r, t, n), (l, t, n), color)
+        self.square((r, b, f), (l, b, f), (l, t, f), (r, t, f), color)
+        self.square((l, b, f), (l, b, n), (l, t, n), (l, t, f), color)
+        self.square((r, b, n), (r, b, f), (r, t, f), (r, t, n), color)
+        self.square((l, t, n), (r, t, n), (r, t, f), (l, t, f), color)
+        self.square((l, b, f), (r, b, f), (r, b, n), (l, b, n), color)
+
+    shape(): Shape3D = Shape3D(kurz_space_shape(corners, corners.length, is_closed))
+
+parts_of(color: text): (float, float, float) =
+    number := number_of(color)
+    (float(number >> 16), float((number >> 8) & 255), float(number & 255))
+
+new_box(width: float = 1, height: float = 1, depth: float = 1, color = "white"): Shape3D =
+    maker := ShapeMaker()
+    maker.box(0, 0, 0, width, height, depth, color)
+    maker.shape()
+
+# A flat ground, seen from both sides. A picture on it is repeated for each part of this size.
+new_ground(width: float, depth: float, color = "white", each: float = 1): Shape3D =
+    maker := ShapeMaker(is_closed = false)
+    w, d := width / 2, depth / 2
+    maker.square((-w, 0.0, d), (w, 0.0, d), (w, 0.0, -d), (-w, 0.0, -d), color, width / each, depth / each)
+    maker.shape()
+
+# A ball of this size across. More parts make it rounder and slower.
+new_ball(size: float = 1, color = "white", parts = 16): Shape3D =
+    maker := ShapeMaker()
+    r, g, b := parts_of(color)
+    rows := max(2, parts // 2)
+    for i in 0..<rows:
+        for j in 0..<max(3, parts):
+            for (di, dj) in [(1, 0), (1, 1), (0, 1), (1, 0), (0, 1), (0, 0)]:
+                up, around := (i + di) * PI / rows, (j + dj) * 2 * PI / max(3, parts)
+                x, y, z := sin(up) * sin(around), cos(up), sin(up) * cos(around)
+                maker.corners.add_all([x * size / 2, y * size / 2, z * size / 2, x, y, z, (j + dj) / max(3, parts), (i + di) / rows, r, g, b])
+    maker.shape()
+
+# A shape from an .obj file, which programs such as Blender save
+open_shape(path: text, color = "white", size: float = 1): Shape3D = read_shape(read(path), color, size)
+
+read_shape(words: text, color = "white", size: float = 1): Shape3D =
+    places: [[float]] := []
+    around: [[float]] := []
+    ways: [[float]] := []
+    maker := ShapeMaker(is_closed = false)
+    r, g, b := parts_of(color)
+    for line in words.lines():
+        parts := line.split()
+        if parts.length < 3: continue
+        if parts[0] == "v" and parts.length >= 4: places.add(parts[1..3].map(float(it) * size))
+        if parts[0] == "vt": around.add(parts[1..2].map(float(it)))
+        if parts[0] == "vn" and parts.length >= 4: ways.add(parts[1..3].map(float(it)))
+        if parts[0] != "f": continue
+        found := parts[1..].map(corner => corner.split("/").map(if it == "": 0 else: int(it)))
+        for i in 1..<found.length - 1:
+            first := maker.corners.length
+            three := [found[0], found[i], found[i + 1]]
+            at := three.map(place_in(places, it[0]))
+            maker.triangle((at[0][0], at[0][1], at[0][2]), (at[1][0], at[1][1], at[1][2]), (at[2][0], at[2][1], at[2][2]), color)
+            for j, corner in three:
+                if corner.length > 1 and corner[1] != 0:
+                    maker.corners[first + j * 11 + 6] = place_in(around, corner[1])[0]
+                    maker.corners[first + j * 11 + 7] = 1 - place_in(around, corner[1])[1]
+                if corner.length > 2 and corner[2] != 0:
+                    for k in 0..2: maker.corners[first + j * 11 + 3 + k] = place_in(ways, corner[2])[k]
+    if not maker.corners: fail("this .obj file has no surfaces")
+    maker.shape()
+
+place_in(items: [[float]], number: int): [float] =
+    i := if number < 0: items.length + number else: number - 1
+    if i < 0 or i >= items.length: fail("this .obj file uses corner {number}, but has only {items.length}")
+    items[i]
+
+# What is seen. For each picture: scene.start(eye), scene.draw(...) for all shapes, then text and other flat things with
+# the window.
+model Scene3D:
+    window: Window
+    sky: text
+    far: float = 0          # where the fog hides everything, or 0 for no fog
+    shade: float = 0.4      # how light it is where the sun does not shine, from 0 to 1
+    sun: (float, float, float) = (0.5, 1.0, 0.7)       # the direction to the sun
+    uses_graphics_card = true
+    flat = -1
+
+    start(eye: Eye) =
+        x, y, z := sun
+        problem := kurz_space_start(eye.x, eye.y, eye.z, eye.turn, eye.tilt, eye.roll, eye.angle, number_of(sky), x, y, z, shade, far, uses_graphics_card)
+        if problem != "": fail("cannot draw in 3D: {problem}")
+
+    # The middle of the shape is at x, y, z
+    draw(shape: Shape3D, x: float, y: float, z: float, turn: float = 0, tilt: float = 0, roll: float = 0, size: float = 1) = kurz_space_draw(shape.number, shape.picture, x, y, z, turn, tilt, roll, size, false)
+
+    # A shape that always faces the eye, for trees, coins and enemies made of one picture: see new_card
+    draw_card(card: Shape3D, x: float, y: float, z: float, size: float = 1) = kurz_space_draw(card.number, card.picture, x, y, z, 0, 0, 0, size, true)
+
+    # Where a place in the world is in the window, for names and arrows: x, y and the distance, which is less than 0 for
+    # what is behind the eye
+    place_of(x: float, y: float, z: float): (float, float, float) = (kurz_space_seen(x, y, z, 0), kurz_space_seen(x, y, z, 1), kurz_space_seen(x, y, z, 2))
+
+    is_on_graphics_card(): bool = kurz_space_uses_gpu()
+
+    # Takes the picture of the graphics card into the window, so that window.color sees it. Needs a window with scale 1.
+    read_back(): bool = kurz_space_read()
+
+new_scene(window: Window, sky = "#87ceeb", far: float = 0): Scene3D = Scene3D(window, sky, far)
+
+# A picture to draw with scene.draw_card
+new_card(image: Image, width: float = 1, height: float = 1): Shape3D =
+    maker := ShapeMaker(is_closed = false)
+    w, h := width / 2, height / 2
+    maker.square((-w, -h, 0.0), (w, -h, 0.0), (w, h, 0.0), (-w, h, 0.0))
+    maker.shape().wear(image)
+
+# A wall, floor or box that bodies stop at, with its middle at x, y, z
+model Block3D(x: float, y: float, z: float, width: float, height: float, depth: float)
+
+# Something that moves, falls and stops at blocks. x, y, z is its middle.
+model Body3D:
+    x: float
+    y: float
+    z: float
+    width: float = 0.6
+    height: float = 1.8
+    speed_x: float = 0
+    speed_y: float = 0
+    speed_z: float = 0
+    is_on_ground = false
+    is_at_wall = false
+
+    # Standing on something is not touching it, also when rounding makes it a little less
+    touches(block: Block3D): bool = abs(x - block.x) * 2 < width + block.width - 0.00001 and abs(y - block.y) * 2 < height + block.height - 0.00001 and abs(z - block.z) * 2 < width + block.depth - 0.00001
+
+    # Moves by its speed and stops at the blocks. Gravity is yours: body.speed_y -= 20 * seconds
+    move_in(blocks: [Block3D], seconds: float) =
+        is_on_ground, is_at_wall = false, false
+        reach := max(abs(speed_x), abs(speed_y), abs(speed_z)) * seconds
+        near := blocks.where(abs(x - it.x) * 2 <= width + it.width + reach * 2 + 1 and abs(y - it.y) * 2 <= height + it.height + reach * 2 + 1 and abs(z - it.z) * 2 <= width + it.depth + reach * 2 + 1)
+        # In steps that are shorter than the body, so that it cannot fly through a wall
+        steps := floor(reach / (min(width, height) / 2)) + 1
+        for i in 1..steps:
+            x += speed_x * seconds / steps
+            for block in near:
+                if self.touches(block):
+                    x = block.x + (if speed_x > 0: -1 else: 1) * (width + block.width) / 2
+                    speed_x = 0
+                    is_at_wall = true
+            z += speed_z * seconds / steps
+            for block in near:
+                if self.touches(block):
+                    z = block.z + (if speed_z > 0: -1 else: 1) * (width + block.depth) / 2
+                    speed_z = 0
+                    is_at_wall = true
+            y += speed_y * seconds / steps
+            for block in near:
+                if self.touches(block):
+                    y = block.y + (if speed_y > 0: -1 else: 1) * (height + block.height) / 2
+                    if speed_y <= 0: is_on_ground = true
+                    speed_y = 0
+
+near_to(a: float, b: float): bool = abs(a - b) < 0.0001
+
+test "shapes, what is in front, and the back":
+    test_window()
+    w := open_window("test", 100, 100)
+    scene := new_scene(w, "#0000ff")
+    scene.sun = (0.0, 0.0, 1.0)
+    red, green := new_box(2, 2, 2, "red"), new_box(1, 1, 1, "#00ff00")
+    eye := Eye(0, 0, 5)
+    scene.start(eye)
+    check(w.color(50, 50) == "#0000ff" and not scene.is_on_graphics_card())
+    scene.draw(red, 0, 0, 0)
+    scene.draw(green, 0, 0, -3)
+    check(w.color(50, 50) == "#ff0000" and w.color(2, 2) == "#0000ff")
+    scene.draw(green, 0, 0, 2)
+    check(w.color(50, 50) == "#00ff00")
+    # Its edges are where they should be: 1 / 4 of the distance, and 50 / tan(35 degrees) pixels
+    reach := round(50 / tan(35 * PI / 180) / 4)
+    check(w.color(50 + reach - 1, 50) == "#ff0000" and w.color(50 + reach + 1, 50) == "#0000ff" and w.color(50, 50 - reach + 1) == "#ff0000" and w.color(50, 50 - reach - 1) == "#0000ff")
+    # From inside, a closed shape is not seen; behind the eye, nothing is
+    eye.z = 0
+    scene.start(eye)
+    scene.draw(red, 0, 0, 0)
+    scene.draw(green, 0, 0, 3)
+    check(w.color(50, 50) == "#0000ff")
+    w.write(0, 0, "a", "white")
+    check((0..63).any(w.color(it % 8, it // 8) == "#ffffff"))
+    w.close()
+
+test "light, fog, the ground and pictures":
+    test_window()
+    w := open_window("test", 100, 100)
+    scene := new_scene(w, "#000000")
+    scene.sun, scene.shade = (0.0, 1.0, 0.0), 0.5
+    box := new_box(2, 2, 2)
+    eye := Eye(0, 0, 5)
+    scene.start(eye)
+    scene.draw(box, 0, 0, 0)
+    check(w.color(50, 50) == "#808080")
+    eye = Eye(0, 5, 0, tilt = -89)
+    scene.start(eye)
+    scene.draw(box, 0, 0, 0)
+    check(w.color(50, 50) == "#ffffff")
+    scene.far = 8
+    scene.start(eye)
+    scene.draw(box, 0, 0, 0)
+    scene.draw(new_ground(100, 100), 0, -4, 0)
+    check(w.color(50, 50) == "#ffffff" and w.color(2, 2) == "#000000")
+    scene.far = 0
+    image := new_image(2, 1, "red")
+    image.dot(1, 0, "#00000000")
+    scene.start(eye)
+    ground := new_ground(100, 100, each = 100).wear(image)
+    scene.draw(ground, 0, 0, 0)
+    check(w.color(30, 50) == "#ff0000" and w.color(70, 50) == "#000000")
+    card := new_card(image, 2, 2)
+    scene.start(eye)
+    scene.draw_card(card, 0, 0, 0)
+    check(w.color(45, 50) == "#ff0000" and w.color(55, 50) == "#000000")
+    w.close()
+
+test "walking, looking, and places in the window":
+    test_window()
+    w := open_window("test", 200, 100)
+    scene := new_scene(w)
+    eye := Eye()
+    eye.walk(2, 1)
+    check(near_to(eye.x, 1) and near_to(eye.z, -2))
+    eye.look(90)
+    eye.walk(2)
+    check(near_to(eye.x, 3) and near_to(eye.z, -2))
+    eye.look(0, 200)
+    check(eye.tilt == 89)
+    for (x, y, z) in [(3.0, 0.0, -9.0), (9.0, 1.0, 5.0), (-4.0, -3.0, -2.0), (3.0, 4.0, -1.0)]:
+        eye.look_at(x, y, z)
+        scene.start(eye)
+        at_x, at_y, far := scene.place_of(x, y, z)
+        check(abs(at_x - 100) < 0.01 and abs(at_y - 50) < 0.01 and far > 0, "{x} {y} {z}: {at_x} {at_y} {far}")
+    eye.turn += 180
+    eye.tilt = 0
+    scene.start(eye)
+    check(scene.place_of(3, 4, -1)[2] < 0)
+    w.close()
+
+test "bodies stop at blocks":
+    blocks := [Block3D(0, -0.5, 0, 20, 1, 20), Block3D(3, 1, 0, 1, 2, 20), Block3D(0, 0.25, -4, 2, 0.5, 2)]
+    body := Body3D(0, 3, 0)
+    for i in 1..120:
+        body.speed_y -= 20 / 60
+        body.move_in(blocks, 1 / 60)
+    check(near_to(body.y, 0.9) and body.is_on_ground)
+    for speed in [1.0, 5.0, 500.0]:
+        body.x = 0
+        for i in 1..200:
+            body.speed_x = speed
+            body.speed_y -= 20 / 60
+            body.move_in(blocks, 1 / 60)
+        check(near_to(body.x, 2.2) and body.is_at_wall and near_to(body.y, 0.9), "{speed}: {body.x} {body.y}")
+    body.x, body.z, body.speed_z, body.speed_x = 0.0, 0.0, -3.0, 0.0
+    for i in 1..120: body.move_in(blocks, 1 / 60)
+    check(near_to(body.z, -2.7))
+    body.y = 5.0
+    body.z = -4.0
+    for i in 1..200:
+        body.speed_y -= 20 / 60
+        body.move_in(blocks, 1 / 60)
+    check(near_to(body.y, 1.4) and body.is_on_ground)
+
+test "shapes from a file":
+    test_window()
+    w := open_window("test", 50, 50)
+    scene := new_scene(w, "black")
+    scene.shade = 1
+    shape := read_shape("""
+# a square with a picture and directions
+v -1 -1 0
+v 1 -1 0
+v 1 1 0
+v -1 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+vn 0 0 1
+f 1/1/1 2/2/1 3/3/1 -1/4/1
+""", "red")
+    image := new_image(1, 2, "red")
+    image.dot(0, 1, "#00ff00")
+    shape.wear(image)
+    scene.start(Eye(0, 0, 3))
+    scene.draw(shape, 0, 0, 0)
+    check(w.color(25, 20) == "#ff0000" and w.color(25, 30) == "#000000", "{w.color(25, 20)} {w.color(25, 30)}")
+    problem := try: "{read_shape("v 1 1 1\nf 1 2 3").number}" catch said: said
+    check(problem.has("has only 1"))
+    shape.forget()
+    scene.start(Eye(0, 0, 3))
+    scene.draw(shape, 0, 0, 0)
+    check(w.color(25, 20) == "#000000")
+    w.close()
