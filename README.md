@@ -7,9 +7,10 @@ The official libraries for [Kurz](https://github.com/kurz-lang/kurz), each in a 
 | [accounts](accounts) | Accounts for a website: signing up, logging in, roles, and a stop for those who guess passwords |
 | [crypto](https://github.com/krazybaboon17/kurz-crypto) | Hashing (MD5, SHA-1, SHA-256, SHA-512), HMAC, CRC32, Adler-32, UUID v4 and secure randomness |
 | [csv](https://github.com/krazybaboon17/kurz-csv) | RFC 4180 CSV and TSV parser and writer with quoted fields, custom delimiters and file helpers |
-| [game](game) | What 2D games need: sprites with animations, levels with walls and platforms, and a camera |
+| [game](game) | What 2D games need: sprites with animations, levels with walls, platforms and slopes, a camera, menus, sparks and a level editor |
 | [images](images) | Open, change, draw and save pictures: png, jpg, bmp and gif |
 | [live](live) | Web pages that change without loading again, and without JavaScript of your own: live updates, forms, search, drag and drop |
+| [online](online) | Multiplayer games and other programs that talk over a network: hosts, players and messages |
 | [pages](pages) | The look and the parts of web pages: a menu, cards, forms, tables and charts |
 | [sound](sound) | Play sound files, tones and samples that the program makes itself |
 | [statistics](statistics) | Median, percentiles, deviation, correlation and trends for lists of numbers |

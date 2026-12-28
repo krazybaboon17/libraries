@@ -1,0 +1,193 @@
+# Games and programs that talk to each other over a network: one is the host, and the others join it.
+# Messages arrive, in order, even if the network loses some. Fast ones may get lost, and only the newest counts: good
+# for places of players, which are sent many times a second.
+
+use "online.c":
+    link windows "-lws2_32 -ladvapi32"
+    kurz_online_host(port: int, most: int, place: [int]): text
+    kurz_online_join(address: text, port: int, place: [int]): text
+    kurz_online_next(link: int): int
+    kurz_online_from(link: int): int
+    kurz_online_words(link: int): text
+    kurz_online_send(link: int, to: int, words: text, is_fast: bool): int
+    kurz_online_size(words: text): int
+    kurz_online_is_there(link: int, player: int): bool
+    kurz_online_delay(link: int, player: int): float
+    kurz_online_remove(link: int, player: int)
+    kurz_online_close(link: int)
+    kurz_online_address(): text
+    kurz_online_test(loss: int)
+
+# What happened. kind is "joined", "left" or "message". from is the number of the player, from 1, or 0 for the host.
+model OnlineEvent(kind: text, from: int, words: text)
+
+model Online:
+    link: int
+    is_host: bool
+    players: [int] = []     # the numbers of those who are there; for a player, [0] once it has joined
+
+    # Everything that happened since the last call. Call it for every picture, because it also does the work.
+    events(): [OnlineEvent] =
+        all: [OnlineEvent] = []
+        while true:
+            kind := kurz_online_next(link)
+            if kind == 0: break
+            from := kurz_online_from(link)
+            if kind == 1: players.add(from)
+            if kind == 2: players = players.where(it != from)
+            all.add(OnlineEvent(["joined", "left", "message"][kind - 1], from, if kind == 3: kurz_online_words(link) else: ""))
+        all
+
+    # To one player, or to all. A player always sends to the host.
+    send(words: text, to = 0) = send_online(link, words, to, false)
+    send_fast(words: text, to = 0) = send_online(link, words, to, true)
+
+    # Seconds that a message needs there and back
+    delay(player = 0): float = kurz_online_delay(link, player)
+
+    # Sends a player away
+    remove(player: int) =
+        kurz_online_remove(link, player)
+        players = players.where(it != player)
+
+    close() =
+        kurz_online_close(link)
+        players = []
+
+send_online(link: int, words: text, to: int, is_fast: bool) =
+    problem := kurz_online_send(link, to, words, is_fast)
+    size := if problem == 0: 0 else: kurz_online_size(words)
+    if problem == 1: fail(if is_fast: "a fast message can have 1100 bytes, but this one has {size}" else: "a message can have a million bytes, but this one has {size}")
+    if problem == 2: fail("this message is not correct text")
+
+# Others can join at this port. On a home network they use own_address(). From the internet, the router must send this
+# port (UDP) to this computer, or the host runs on a server.
+host_online(port = 7777, most_players = 16): Online =
+    if port < 1 or port > 65535: fail("a port is a number from 1 to 65535, not {port}")
+    if most_players < 1 or most_players > 256: fail("a host can have 1 to 256 players, not {most_players}")
+    place := [0]
+    problem := kurz_online_host(port, most_players, place)
+    if problem != "": fail("cannot be a host at port {port}: {problem}")
+    Online(place[0], true)
+
+# Joins a host. The event "joined" comes when it answers, or "left" if there is no answer or no room.
+join_online(address: text, port = 7777): Online =
+    if port < 1 or port > 65535: fail("a port is a number from 1 to 65535, not {port}")
+    place := [0]
+    problem := kurz_online_join(address, port, place)
+    if problem != "": fail("cannot join {address}: {problem}")
+    Online(place[0], false)
+
+# The address of this computer in its own network, for the others to join
+own_address(): text = kurz_online_address()
+
+# For tests: this many percent of what is sent gets lost, and some comes twice or late
+test_online(loss = 20) = kurz_online_test(loss)
+
+# The place of another player, moved smoothly between the places that arrive: at.put(x, y) for each message, and
+# at.move(seconds) for each picture
+model SmoothPlace:
+    x: float = 0
+    y: float = 0
+    goal_x: float = 0
+    goal_y: float = 0
+    is_new = true
+
+    put(new_x: float, new_y: float) =
+        goal_x, goal_y = new_x, new_y
+        if is_new: x, y = new_x, new_y
+        is_new = false
+
+    move(seconds: float) =
+        part := min(1.0, seconds * 15)
+        x += (goal_x - x) * part
+        y += (goal_y - y) * part
+
+# Runs all sides until each has had this many events, at most for some seconds. For tests
+wait_online(all: [Online], events: [[OnlineEvent]], longest: float, wanted: [int]): bool =
+    until := seconds() + longest
+    while seconds() < until:
+        for i, online in all: events[i].add_all(online.events())
+        if (0..<wanted.length).all(events[it].length >= wanted[it]): return true
+        wait(0.001)
+    false
+
+words_of(events: [OnlineEvent]): [text] = events.where(it.kind == "message").map(it.words)
+
+test "joining, messages and leaving":
+    host := host_online(17771, 2)
+    one, two := join_online("127.0.0.1", 17771), join_online("localhost", 17771)
+    seen: [[OnlineEvent]] = [[], [], []]
+    check(wait_online([host, one, two], seen, 5, [2, 1, 1]))
+    check(host.players.sort() == [1, 2] and one.players == [0] and seen[1][0].kind == "joined")
+    three := join_online("127.0.0.1", 17771)
+    late: [[OnlineEvent]] = [[], [], [], []]
+    check(wait_online([host, one, two, three], late, 5, [0, 0, 0, 1]))
+    check(late[3][0].kind == "left" and host.players.length == 2)
+    three.close()
+    host.send("Hello, ё and 日!")
+    one.send("one")
+    two.send("")
+    seen = [[], [], []]
+    check(wait_online([host, one, two], seen, 5, [2, 1, 1]))
+    check(words_of(seen[1]) == ["Hello, ё and 日!"] and words_of(seen[2]) == ["Hello, ё and 日!"] and words_of(seen[0]).sort() == ["", "one"])
+    from := seen[0].where(it.words == "one")[0].from
+    host.send("only you", from)
+    seen = [[], [], []]
+    check(wait_online([host, one, two], seen, 5, [0, 1, 0]) and words_of(seen[1]) == ["only you"] and not seen[2])
+    one.close()
+    seen = [[], []]
+    check(wait_online([host, two], seen, 5, [1, 0]) and seen[0][0].kind == "left" and seen[0][0].from == from)
+    check(host.players.length == 1)
+    host.close()
+    seen = [[]]
+    check(wait_online([two], seen, 5, [1]) and seen[0][0].kind == "left" and not two.players)
+    two.close()
+
+test "everything arrives in order when the network loses a lot":
+    test_online(30)
+    host := host_online(17772)
+    player := join_online("127.0.0.1", 17772)
+    check(wait_online([host, player], [[], []], 9, [1, 1]))
+    long := (1..20000).map("ä{it}").join("")
+    for i in 1..500:
+        player.send("{i}")
+        host.send("{-i}")
+    player.send(long)
+    seen: [[OnlineEvent]] = [[], []]
+    check(wait_online([host, player], seen, 40, [501, 500]), "{seen[0].length} {seen[1].length}")
+    check(words_of(seen[0]) == (1..500).map("{it}") + [long] and words_of(seen[1]) == (1..500).map("{-it}"))
+    for i in 1..300: player.send_fast("{i}")
+    seen = [[], []]
+    ignored := wait_online([host, player], seen, 0.5, [301, 0])
+    got := words_of(seen[0]).map(int(it))
+    check(got.length > 100 and got == got.sort() and got.unique().length == got.length, "{got.length}")
+    check(player.delay() > 0 and player.delay() < 0.2)
+    test_online(0)
+    player.close()
+    host.close()
+
+test "mistakes say what is wrong":
+    host := host_online(17773)
+    said: [text] := []
+    for job in [() => print(host_online(17773).link), () => print(join_online("no such computer.invalid").link), () => host.send_fast("a" * 1101), () => host.send("a" * 1048577), () => print(host_online(0).link)]:
+        try: job()
+        catch problem: said.add(problem)
+    check(said.length == 5 and said[0].has("another program uses this port") and said[1].has("no computer with this address") and said[2].has("1101") and said[3].has("a million"), "{said}")
+    nobody := join_online("127.0.0.1", 17799)
+    nobody.send("lost")
+    check(not nobody.players and not nobody.events().any(it.kind == "message"))
+    nobody.close()
+    nobody.close()
+    host.close()
+    check(host.events().length == 0)
+
+test "smooth places":
+    at := SmoothPlace()
+    at.put(10, 20)
+    check(at.x == 10 and at.y == 20)
+    at.put(20, 20)
+    at.move(1 / 60)
+    check(at.x > 10 and at.x < 20)
+    for i in 1..200: at.move(1 / 60)
+    check(abs(at.x - 20) < 0.01)
