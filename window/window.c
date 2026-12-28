@@ -526,9 +526,11 @@ int64_t kurz_window_moved(int64_t part) { return part ? moved_y : moved_x; }
 
 void kurz_window_close(void) {
     kurz_window_hold(false);
-    show_with = NULL;
-    if (is_open && !is_test) system_close();
+    bool was_open = is_open;
     is_open = false;
+    if (show_with) show_with();                          /* a last time: it sees that there is no picture, and lets go of the window */
+    show_with = NULL;
+    if (was_open && !is_test) system_close();
     held_count = fresh_count = 0;
 }
 
