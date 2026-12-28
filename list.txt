@@ -3,6 +3,7 @@
 crypto https://github.com/krazybaboon17/kurz-crypto hashing (MD5, SHA-1, SHA-256, SHA-512), HMAC, CRC32, Adler-32, UUID v4 and secure randomness
 csv https://github.com/krazybaboon17/kurz-csv RFC 4180 CSV and TSV parser and writer with quoted fields, custom delimiters and file helpers
 images https://github.com/kurz-lang/libraries//images open, change, draw and save pictures and photos: png, jpg, bmp and gif
+live https://github.com/kurz-lang/libraries//live web pages that change without loading again and without javascript: live updates, chats, forms and search
 sound https://github.com/kurz-lang/libraries//sound play music, audio files and tones, and sound that the program makes itself: wav, mp3 and flac
 statistics https://github.com/kurz-lang/libraries//statistics median, percentiles, deviation, correlation and trends for lists of numbers
 window https://github.com/kurz-lang/libraries//window a window for games, graphics and emulators: pixels, shapes, text, the keyboard and the mouse

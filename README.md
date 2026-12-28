@@ -7,6 +7,7 @@ The official libraries for [Kurz](https://github.com/kurz-lang/kurz), each in a 
 | [crypto](https://github.com/krazybaboon17/kurz-crypto) | Hashing (MD5, SHA-1, SHA-256, SHA-512), HMAC, CRC32, Adler-32, UUID v4 and secure randomness |
 | [csv](https://github.com/krazybaboon17/kurz-csv) | RFC 4180 CSV and TSV parser and writer with quoted fields, custom delimiters and file helpers |
 | [images](images) | Open, change, draw and save pictures: png, jpg, bmp and gif |
+| [live](live) | Web pages that change without loading again, and without JavaScript of your own |
 | [sound](sound) | Play sound files, tones and samples that the program makes itself |
 | [statistics](statistics) | Median, percentiles, deviation, correlation and trends for lists of numbers |
 | [window](window) | A window with pixels, shapes, text, keys and the mouse, for games and emulators |

@@ -1,0 +1,41 @@
+# A chat with a search, in one file and without JavaScript. Run it from this folder with: kurz run example.kurz
+# Then open http://localhost:8000 in two windows.
+use "live.kurz"
+
+model Message:
+    name: text
+    words: text
+
+messages := table(":memory:", Message)
+
+shown(message) = "<li id=\"m{message.id}\"><b>{escape_html(message.name)}</b> {escape_html(message.words)}</li>"
+
+home(request) = live_page("Chat", """
+<h1>Chat</h1>
+<form action="/search" data-live="typing"><input name="q" placeholder="Search"></form>
+<ul id="found"></ul>
+<ul id="messages">{messages.all().map(m => shown(m)).join("")}</ul>
+<form action="/say" method="post" data-live>
+<input name="name" placeholder="Your name"> <input name="words" placeholder="Say something"> <button>Send</button>
+<p data-problem></p>
+</form>""", "/news")
+
+# Everyone who has the page open gets the new message, also the one who wrote it
+say(request) =
+    message := Message(request.form.get("name", "").trim(), request.form.get("words", "").trim())
+    if not message.name or not message.words: fail(422, "Write your name and a message")
+    message.id = messages.add(message)
+    publish("chat", shown(message).replace("<li ", "<li data-add=\"messages\" "))
+    page("")
+
+search(request) =
+    q := request.query.get("q", "").trim()
+    found := if q: messages.where("words like ? limit 10", "%{q}%") else: []
+    page("<ul id=\"found\">{found.map(m => "<li>{escape_html(m.words)}</li>").join("")}</ul>")
+
+serve(8000, {
+    "GET /" = home
+    "GET /news" = request => listen("chat")
+    "GET /search" = search
+    "POST /say" = say
+})

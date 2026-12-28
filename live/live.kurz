@@ -1,0 +1,124 @@
+# Web pages that change without loading again, and without JavaScript of your own. Get it with: kurz install live
+# It needs a Kurz newer than 0.0.21, which has listen and publish.
+
+# A whole page. body is HTML. address is a route of yours that answers with listen("..."): what is published there
+# changes this page at once. head is for your own style, such as "<link rel=stylesheet href=/style.css>".
+live_page(title: text, body: text, address = "", head = "") =
+    listens := if address: " data-live-from=\"{escape_html(address)}\"" else: ""
+    page("<!doctype html>\n<html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{escape_html(title)}</title>{head}</head>\n<body{listens}>\n{body}\n{live_script()}\n</body></html>")
+
+# Only the script, for a page that you write yourself: put it at the end of the body
+live_script() = """<script>
+(() => \{
+    const find = id => document.getElementById(id)
+    // Puts pieces of HTML where they belong: each replaces what has the same id, data-add="list" adds it at the end of
+    // the element with the id list, and data-remove takes the element with its id away.
+    const put = (old, piece) => \{
+        const field = document.activeElement, inside = old.contains(field) && field.id
+        const value = field && field.value, from = inside ? field.selectionStart : null, to = inside ? field.selectionEnd : null
+        old.replaceWith(piece)
+        const again = inside && find(field.id)
+        if (!again) return
+        if (again.type != "file" && value !== undefined) again.value = value
+        again.focus()
+        if (from != null && again.setSelectionRange) again.setSelectionRange(from, to)
+    }
+    const apply = html => \{
+        const holder = document.createElement("template")
+        holder.innerHTML = html
+        for (const piece of [...holder.content.children]) \{
+            const old = piece.id && find(piece.id), list = find(piece.dataset.add || "")
+            delete piece.dataset.add
+            if ("remove" in piece.dataset) \{ if (old) old.remove() }
+            else if (old) put(old, piece)
+            else if (list) list.append(piece)
+        }
+    }
+    // Asks for this page again and takes over what changed, but never touches a form, where someone may be writing.
+    const refresh = async () => \{
+        const answer = await fetch(location.href)
+        if (!answer.ok || answer.redirected) return
+        const now = new DOMParser().parseFromString(await answer.text(), "text/html")
+        const look = parent => \{
+            for (const piece of [...parent.children]) \{
+                const old = piece.id && find(piece.id)
+                if (!old || piece.matches("form, input, textarea, select") || piece.querySelector("form, input, textarea, select")) look(piece)
+                else if (old.outerHTML != piece.outerHTML) old.replaceWith(piece)
+            }
+        }
+        look(now.body)
+    }
+    const forms = new WeakMap()
+    const send = async (form, button) => \{
+        const before = forms.get(form)
+        if (before) before.abort()
+        const stop = new AbortController()
+        forms.set(form, stop)
+        const data = new FormData(form)
+        if (button && button.name) data.append(button.name, button.value)
+        // from the attributes, because form.action is a field if one has that name
+        const has_file = [...data.values()].some(x => x instanceof File), is_get = (form.getAttribute("method") || "").toLowerCase() != "post"
+        const words = has_file ? null : new URLSearchParams(data), address = new URL(form.getAttribute("action") || "", location.href)
+        if (is_get) address.search = words
+        const problem = form.querySelector("[data-problem]")
+        try \{
+            const answer = await fetch(address, \{method: is_get ? "GET" : "POST", body: is_get ? undefined : words || data, signal: stop.signal})
+            const text = await answer.text()
+            if (problem) problem.textContent = answer.ok ? "" : text
+            else if (!answer.ok) alert(text)
+            if (answer.redirected) location.href = answer.url
+            else if (answer.ok) \{
+                if (!is_get) form.reset()
+                if ((answer.headers.get("content-type") || "").startsWith("text/html")) apply(text)
+            }
+        } catch (e) \{
+            if (e.name == "AbortError") return
+            if (problem) problem.textContent = "The server cannot be reached"
+            else alert("The server cannot be reached")
+        }
+    }
+    document.addEventListener("submit", event => \{
+        if (!("live" in event.target.dataset)) return
+        event.preventDefault()
+        send(event.target, event.submitter)
+    })
+    let typing
+    document.addEventListener("input", event => \{
+        const form = event.target.form
+        if (!form || form.dataset.live != "typing") return
+        clearTimeout(typing)
+        typing = setTimeout(() => send(form), 200)
+    })
+    // Listens only while the page is seen: browsers allow few connections at once. Each time it starts, the page also
+    // catches up with what it missed.
+    const address = document.body.dataset.liveFrom
+    let source, again
+    const listen = () => \{
+        clearTimeout(again)
+        if (source) source.close()
+        source = null
+        if (document.hidden) return
+        source = new EventSource(address)
+        source.onopen = () => refresh().catch(() => \{})
+        source.onmessage = event => apply(event.data)
+        source.onerror = event => \{ if (event.target.readyState == 2) again = setTimeout(listen, 5000) }
+    }
+    if (address) \{
+        document.addEventListener("visibilitychange", listen)
+        addEventListener("pagehide", () => source && source.close())
+        addEventListener("pageshow", event => event.persisted && listen())
+        listen()
+    }
+})()
+</script>"""
+
+test "a page has its title, its body and the script":
+    answer := live_page("Tea & more", "<p id=\"a\">hi</p>")
+    check(answer.status == 200 and answer.headers["Content-Type"].starts_with("text/html"))
+    check(answer.text.has("<title>Tea &amp; more</title>") and answer.text.has("<p id=\"a\">hi</p>") and answer.text.has("<script>"))
+    check(not answer.text.has("<body data-live-from"))
+
+test "the address and the style":
+    answer := live_page("a", "b", "/news?room=\"1\"", "<style>p \{ color: red }</style>")
+    check(answer.text.has("<body data-live-from=\"/news?room=&quot;1&quot;\">"))
+    check(answer.text.has("<style>p \{ color: red }</style></head>"))
