@@ -10,14 +10,16 @@ work=$(mktemp -d)
 export KURZ_PACKAGE_LIST=$list
 command -v cygpath > /dev/null && KURZ_PACKAGE_LIST=$(cygpath -m "$list")
 
-# As they are in the last commit here: each can be installed from its folder, alone, and its example can be built
+# As they are in the last commit here: each can be installed from its folder, and its example can be built
 here=$PWD
 command -v cygpath > /dev/null && here=$(cygpath -m "$PWD")
 for folder in */; do
     name=${folder%/}
     grep -q "^$name " <<< "$(tr -d '\r' < "$list")" || problem "$name: it is not in list.txt"
     mkdir "$work/own-$name" && cd "$work/own-$name" || exit 1
-    if kurz install "$here//$name" && [ "$(ls packages)" = "$name" ]; then
+    # it brings the packages that its own packages.txt names, and no others
+    needed=$( (echo "$name"; [ ! -f "$here/$name/packages.txt" ] || grep -v '^#' "$here/$name/packages.txt" | awk 'NF { print $1 }') | LC_ALL=C sort)
+    if kurz install "$here//$name" && [ "$(ls packages | LC_ALL=C sort)" = "$needed" ]; then
         kurz test "packages/$name/$name.kurz" || problem "$name: its tests"
         for file in "packages/$name"/*.kurz; do
             [ "$file" = "packages/$name/$name.kurz" ] || kurz build "$file" || problem "$name: $file cannot be built"

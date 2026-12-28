@@ -1,0 +1,344 @@
+# What most 2D games need, on top of window and images: pictures from files or from text, sprites with animations and
+# speed, levels made of blocks, and a camera.
+use window
+use images
+
+# A picture that can be drawn often, also mirrored
+model Picture:
+    width: int
+    height: int
+    pixels: [int]
+    turned: [int] = []      # the same mirrored, made when it is needed first
+
+    draw(window: Window, x: float, y: float, mirrored = false, size = 1) =
+        if mirrored and not turned: turned = Image(width, height, pixels).mirrored().pixels
+        window.draw(if mirrored: turned else: pixels, width, x, y, size)
+
+picture_of(image: Image) = Picture(image.width, image.height, image.pixels)
+open_picture(path: text) = picture_of(open_image(path))
+
+# The pictures of a file that holds several of the same size beside and below each other: open_sheet("hero.png", 16, 16)
+open_sheet(path: text, width: int, height: int): [Picture] = cut_sheet(open_image(path), width, height)
+
+cut_sheet(sheet: Image, width: int, height: int): [Picture] =
+    if width < 1 or height < 1 or sheet.width % width != 0 or sheet.height % height != 0: fail("pictures of {width} by {height} do not fit a file of {sheet.width} by {sheet.height}")
+    found: [Picture] = []
+    for row in 0..<sheet.height // height:
+        for column in 0..<sheet.width // width: found.add(picture_of(sheet.cut(column * width, row * height, width, height)))
+    found
+
+# A picture drawn with letters, one line for each row. colors says what each letter is; others are see-through.
+pixel_art(drawing: text, colors: {text: text}): Picture =
+    rows := game_rows(drawing)
+    image := new_image(max(1, rows.max(it.length).length), max(1, rows.length))
+    for y, row in rows:
+        for x, letter in row:
+            if letter in colors: image.dot(x, y, colors[letter])
+    picture_of(image)
+
+# The lines, without the empty ones that come from a drawing starting and ending on lines of their own
+game_rows(drawing: text): [text] =
+    rows := drawing.lines()
+    if rows and rows[0] == "": rows.remove_at(0)
+    if rows and rows[-1].trim() == "": rows.remove_at(-1)
+    if not rows: fail("this drawing is empty")
+    rows
+
+model Animation:
+    pictures: [Picture]
+    pictures_a_second: float
+    loops: bool
+
+# Something in the game. x and y are its upper left corner, speeds are in pixels a second, down is more.
+model Sprite:
+    x: float
+    y: float
+    width: int              # of what can touch; it can be less than the picture
+    height: int
+    speed_x: float = 0
+    speed_y: float = 0
+    faces_left = false
+    is_on_ground = false    # these two: after the last move_in
+    is_at_wall = false
+    animations: {text: Animation} = {}
+    playing = ""
+    time: float = 0         # since the animation started
+
+    # hero.add_animation("run", sheet[4..7], 10)
+    add_animation(name: text, pictures: [Picture], pictures_a_second: float = 8, loops = true) =
+        if not pictures: fail("the animation \"{name}\" has no pictures")
+        if pictures_a_second <= 0: fail("an animation needs more than 0 pictures a second")
+        animations[name] = Animation(pictures, pictures_a_second, loops)
+
+    # Goes on if it plays already, so this can be called for each picture of the game
+    play(name: text) =
+        if name not in animations: fail("there is no animation called \"{name}\"; there is {animations.keys().join(", ")}")
+        if name != playing:
+            playing = name
+            time = 0
+
+    # Whether an animation that does not loop has ended
+    is_over(): bool =
+        now_playing := animations[playing]
+        not now_playing.loops and time * now_playing.pictures_a_second >= now_playing.pictures.length
+
+    picture(): Picture =
+        now_playing := animations[playing]
+        number := floor(time * now_playing.pictures_a_second)
+        now_playing.pictures[if now_playing.loops: number % now_playing.pictures.length else: min(number, now_playing.pictures.length - 1)]
+
+    # Moves by its speed, through everything
+    move(seconds: float) =
+        time += seconds
+        x += speed_x * seconds
+        y += speed_y * seconds
+
+    # Moves by its speed, and stops at what is solid in the level. In small steps, so that nothing is too fast for a wall.
+    move_in(level: Level, seconds: float) =
+        time += seconds
+        is_on_ground = false
+        is_at_wall = false
+        far := max(abs(speed_x), abs(speed_y)) * seconds
+        steps := 1 + floor(far / (level.size / 2))
+        for i in 1..steps:
+            if speed_x != 0: move_sideways(level, speed_x * seconds / steps)
+            if speed_y != 0: move_down(level, speed_y * seconds / steps)
+
+    move_sideways(level: Level, distance: float) =
+        x += distance
+        if level.is_solid(x, y, width, height):
+            size := level.size
+            x = if distance > 0: game_last(x + width, size) * size - width else: (floor(x / size) + 1) * size
+            speed_x = 0
+            is_at_wall = true
+
+    move_down(level: Level, distance: float) =
+        size := level.size
+        feet := y + height
+        y += distance
+        row := game_last(y + height, size)
+        lands := distance > 0 and feet <= row * size and level.has_platform(x, width, row)
+        if lands or level.is_solid(x, y, width, height):
+            y = if distance > 0: row * size - height else: (floor(y / size) + 1) * size
+            speed_y = 0
+            if distance > 0: is_on_ground = true
+
+    touches(other: Sprite): bool = x < other.x + other.width and other.x < x + width and y < other.y + other.height and other.y < y + height
+
+    # Whether a place is in it, such as the mouse
+    has(at_x: float, at_y: float): bool = x <= at_x and at_x < x + width and y <= at_y and at_y < y + height
+
+    # The picture stands on the same ground as the sprite, and in its middle
+    draw(window: Window, camera = Camera()) =
+        shown := self.picture()
+        shown.draw(window, x - camera.x + (width - shown.width) / 2, y - camera.y + height - shown.height, faces_left)
+
+# A sprite with one picture, or with one animation called "normal"
+new_sprite(pictures: [Picture], x: float, y: float, pictures_a_second: float = 8): Sprite =
+    if not pictures: fail("a sprite needs a picture")
+    sprite := Sprite(x, y, pictures[0].width, pictures[0].height)
+    sprite.add_animation("normal", pictures, pictures_a_second)
+    sprite.play("normal")
+    sprite
+
+# The last block that something reaches which ends at this place
+game_last(end: float, size: int): int = ceil(end / size) - 1
+
+# A world of square blocks, each a letter. A space is empty.
+model Level:
+    rows: [[text]]
+    size: int               # of a block, in pixels
+    pictures: {text: Picture}
+    solid: text             # the letters that stop sprites
+    platforms: text         # the letters that stop them only from above
+    width: int              # of the whole level, in pixels
+    height: int
+
+    # The letter of a block by its column and row, or "" outside
+    block(column: int, row: int): text = if 0 <= row < rows.length and 0 <= column < rows[row].length: rows[row][column] else: ""
+
+    # The same for a place in pixels
+    at(x: float, y: float): text = self.block(floor(x / size), floor(y / size))
+
+    change(x: float, y: float, letter: text) =
+        column, row := floor(x / size), floor(y / size)
+        if self.block(column, row) != "": rows[row][column] = letter
+
+    # Where a letter is, in pixels, and empties those blocks: for coins, enemies and the start, which then become sprites
+    take(letter: text): [(float, float)] =
+        found: [(float, float)] = []
+        for i, row in rows:
+            for j, here in row:
+                if here == letter:
+                    found.add((float(j * size), float(i * size)))
+                    row[j] = " "
+        found
+
+    # Whether something solid is in this box. The left and right ends of the level are solid; above and below is nothing.
+    is_solid(x: float, y: float, box_width: float, box_height: float): bool =
+        if x < 0 or x + box_width > width: return true
+        for row in max(0, floor(y / size))..min(rows.length - 1, game_last(y + box_height, size)):
+            for column in floor(x / size)..game_last(x + box_width, size):
+                if rows[row][column] in solid: return true
+        false
+
+    has_platform(x: float, box_width: float, row: int): bool =
+        if not platforms or row < 0 or row >= rows.length: return false
+        (max(0, floor(x / size))..min(rows[row].length - 1, game_last(x + box_width, size))).any(rows[row][it] in platforms)
+
+    # Only the blocks that can be seen
+    draw(window: Window, camera = Camera()) =
+        left, top := round(camera.x), round(camera.y)
+        for row in max(0, top // size)..min(rows.length - 1, (top + window.height) // size):
+            for column in max(0, left // size)..min(rows[row].length - 1, (left + window.width) // size):
+                letter := rows[row][column]
+                if letter in pictures: pictures[letter].draw(window, column * size - left, row * size - top)
+
+# A level drawn with letters, one line for each row of blocks. pictures says how the letters look: they all have the
+# size of a block, and higher or wider ones reach over the blocks to the right and below.
+new_level(drawing: text, pictures: {text: Picture}, size = 16, solid = "#", platforms = ""): Level =
+    if size < 1: fail("a block needs a size of at least 1")
+    lines := game_rows(drawing)
+    columns := lines.max(it.length).length
+    rows := lines.map(line => (line + " ".repeat(columns - line.length)).characters())
+    Level(rows, size, pictures, solid.replace(" ", ""), platforms.replace(" ", ""), columns * size, rows.length * size)
+
+# Which part of the world is seen: give it to draw
+model Camera:
+    x: float = 0
+    y: float = 0
+
+    # Puts the sprite in the middle, but shows nothing outside of the level
+    follow(sprite: Sprite, level: Level, window: Window) =
+        x = game_between(sprite.x + sprite.width / 2, window.width, level.width)
+        y = game_between(sprite.y + sprite.height / 2, window.height, level.height)
+
+# Where to start so that middle is in the middle. A level that is smaller than the window is shown in the middle.
+game_between(middle: float, seen: int, all: int): float =
+    if all <= seen: (all - seen) / 2 else: round(max(0.0, min(float(all - seen), middle - seen / 2)))
+
+test "pictures":
+    art := pixel_art("\nr.\n.b\nrr\n", {r = "red", b = "#0000ff"})
+    check(art.width == 2 and art.height == 3)
+    test_window()
+    w := open_window("test", 20, 10)
+    w.clear("#102030")
+    art.draw(w, 0, 0)
+    art.draw(w, 5, 0, mirrored = true)
+    art.draw(w, 10, 0, size = 2)
+    check(w.color(0, 0) == "#ff0000" and w.color(1, 0) == "#102030" and w.color(1, 1) == "#0000ff")
+    check(w.color(6, 0) == "#ff0000" and w.color(5, 0) == "#102030" and w.color(5, 1) == "#0000ff")
+    check(w.color(11, 1) == "#ff0000" and w.color(12, 2) == "#0000ff" and w.color(12, 1) == "#102030")
+    w.close()
+    sheet := new_image(4, 2, "red")
+    sheet.box(2, 0, 2, 2, "blue")
+    parts := cut_sheet(sheet, 2, 2)
+    check(parts.length == 2 and parts[0].pixels[0] == 255 and parts[1].pixels[0] == 0 and parts[1].pixels[2] == 255)
+    check((try: cut_sheet(sheet, 3, 2).length catch: 0) == 0)
+
+play_unknown(sprite: Sprite): text =
+    sprite.play("jump")
+    ""
+
+test "animations":
+    parts := cut_sheet(new_image(30, 1), 10, 1)
+    s := new_sprite([parts[0]], 0, 0)
+    s.add_animation("run", parts, 10)
+    s.add_animation("fall", parts, 10, loops = false)
+    s.play("run")
+    s.move(0.15)
+    check(s.picture() == s.animations["run"].pictures[1])
+    s.play("run")
+    check(s.time == 0.15)
+    s.move(0.2)
+    check(floor(s.time * 10) % 3 == 0 and not s.is_over())
+    s.play("fall")
+    check(s.time == 0 and not s.is_over())
+    s.move(5)
+    check(s.is_over() and s.picture() == parts[2])
+    said := try: play_unknown(s) catch problem: problem
+    check(said.starts_with("there is no animation called \"jump\""))
+
+test "walls, ground and ceilings":
+    level := new_level("""
+#####
+#   #
+#   #
+#####
+""", {}, size = 10)
+    s := Sprite(15, 12, 8, 8)
+    s.speed_x, s.speed_y = 20.0, 0.0
+    s.move_in(level, 0.5)
+    check(abs(s.x - 25) < 0.001 and s.y == 12 and not s.is_at_wall and not s.is_on_ground)
+    s.speed_y = 100000.0
+    s.speed_x = 100000.0
+    s.move_in(level, 1)
+    check(s.x == 32 and s.y == 22 and s.is_at_wall and s.is_on_ground and s.speed_x == 0 and s.speed_y == 0)
+    s.speed_x, s.speed_y = -100000.0, -100000.0
+    s.move_in(level, 1)
+    check(s.x == 10 and s.y == 10 and s.is_at_wall and not s.is_on_ground)
+
+test "standing, and falling off an edge":
+    level := new_level("     \n     \n##   ", {}, size = 10)
+    s := Sprite(0, 5, 10, 10)
+    for i in 1..60:
+        s.speed_y += 5
+        s.move_in(level, 1 / 60)
+    check(s.y == 10 and s.is_on_ground)
+    s.speed_x = 60.0
+    for i in 1..120:
+        s.speed_y += 5
+        s.move_in(level, 1 / 60)
+    check(s.x == 40 and s.y > 30 and not s.is_on_ground)
+
+test "platforms stop only from above":
+    level := new_level("   \n   \n---\n   \n###", {}, size = 10, platforms = "-")
+    s := Sprite(5, 30, 10, 10, speed_y = -100)
+    s.move_in(level, 0.25)
+    check(abs(s.y - 5) < 0.001 and s.speed_y == -100)
+    s.speed_y = 100.0
+    s.move_in(level, 0.5)
+    check(s.y == 10 and s.is_on_ground)
+    s.y = 15.0
+    s.speed_y = 100.0
+    s.move_in(level, 0.5)
+    check(s.y == 30 and s.is_on_ground)
+
+test "levels":
+    level := new_level("\no o\n #\n", {}, size = 10)
+    check(level.width == 30 and level.height == 20 and level.at(15, 15) == "#" and level.at(25, 15) == " " and level.at(-1, 0) == "" and level.at(0, 20) == "")
+    check(level.take("o") == [(0.0, 0.0), (20.0, 0.0)] and level.take("o").length == 0)
+    level.change(5, 5, "#")
+    level.change(500, 5, "#")
+    check(level.at(0, 0) == "#" and level.is_solid(0, 0, 1, 1) and not level.is_solid(10, 0, 20, 10) and level.is_solid(21, 0, 10, 10))
+    check(not level.is_solid(0, -30, 10, 10) and not level.is_solid(0, 20, 10, 10))
+
+test "touching":
+    a, b := Sprite(0, 0, 10, 10), Sprite(10, 0, 10, 10)
+    check(not a.touches(b) and a.has(9, 9) and not a.has(10, 0))
+    b.x = 9.5
+    check(a.touches(b) and b.touches(a))
+
+test "the camera, and only drawing what is seen":
+    test_window()
+    w := open_window("test", 20, 10)
+    block := picture_of(new_image(10, 10, "red"))
+    level := new_level("          \n#        #", {"#" = block}, size = 10)
+    s := new_sprite([picture_of(new_image(4, 4, "blue"))], 50, 5)
+    camera := Camera()
+    camera.follow(s, level, w)
+    check(camera.x == 42 and camera.y == 2)
+    w.clear("black")
+    level.draw(w, camera)
+    s.draw(w, camera)
+    check(w.color(8, 3) == "#0000ff" and w.color(7, 3) == "#000000")
+    s.x = 96.0
+    camera.follow(s, level, w)
+    check(camera.x == 80)
+    w.clear("black")
+    level.draw(w, camera)
+    check(w.color(10, 9) == "#ff0000" and w.color(9, 9) == "#000000" and w.color(10, 7) == "#000000")
+    small := new_level("#", {"#" = block}, size = 10)
+    camera.follow(s, small, w)
+    check(camera.x == -5 and camera.y == 0)
+    w.close()
